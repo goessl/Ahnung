@@ -367,7 +367,7 @@ public class Project implements AutoCloseable {
             final InstanceKey first = remap(decision.getFirst(), evidenceId, idMapping);
             final InstanceKey second = remap(decision.getSecond(), evidenceId, idMapping);
             if(first!=null && second!=null && !first.equals(second)) {
-                result.add(new Decision(decision.getKind(), first, second));
+                result.add(new Decision(decision.getKind(), first, second, decision.getNote()));
             }
         }
         return result;

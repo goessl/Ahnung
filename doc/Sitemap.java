@@ -1,15 +1,19 @@
 // Draws doc/sitemap.png: opens every window, dialog and menu of Ahnung on a
-// demo database, captures them and lays them out. Not part of the build.
+// demo database, captures them and lays them out. Beside it goes what README.md
+// shows: main.png, evidence.png, ink.png and icon.png. Not part of the build.
 //
 // Build Ahnung, then from the project folder (screen unlocked, mouse still):
 //   mkdir build\sitemap
 //   javac -encoding UTF-8 -d build\sitemap -cp "dist\Ahnung.jar;dist\lib\*" doc\Sitemap.java
 //   java -cp "build\sitemap;dist\Ahnung.jar;dist\lib\*" Sitemap build\sitemap doc\sitemap.png
 import ahnung.AhnungFrame;
+import ahnung.AppIcon;
 import ahnung.Help;
+import ahnung.LookAndFeels;
+import ahnung.ModalFrame;
 import ahnung.Project;
-import ahnung.db.ConnectionSettings;
-import ahnung.db.DatabaseWizard;
+import ahnung.db.DatabaseDialog;
+import ahnung.db.DatabaseFiles;
 import ahnung.evidence.*;
 import ahnung.graph.Decision;
 import ahnung.graph.Entity;
@@ -17,13 +21,20 @@ import ahnung.graph.GraphPanel;
 import ahnung.graph.GraphPreview;
 import ahnung.graph.InstanceKey;
 import ahnung.graph.KnowledgeGraph;
+import ahnung.ink.Bitmap;
+import ahnung.ink.Ink;
+import ahnung.ink.Selection;
+import ahnung.ink.ShapeSelector;
 import ahnung.matricula.MatriculaOnline;
 import ahnung.schema.Schema;
 import betterswing.blobs.ImmutableFileBlob;
 import java.awt.*;
 import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.awt.font.FontRenderContext;
+import java.awt.font.GlyphVector;
 import java.awt.image.BufferedImage;
+import java.awt.image.RenderedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.lang.reflect.Field;
@@ -77,6 +88,29 @@ public class Sitemap {
         ImageIO.write(new Robot().createScreenCapture(bounds), "png", file);
         shots.add(new Shot(section, id, title, how, file));
         System.out.println("  " + id + " " + title + " " + bounds.width + "x" + bounds.height);
+    }
+
+    /** moves the box on its own below the wedding, as if dragged there: the others are shown bigger then */
+    static void moveWitness(JComponent canvas) throws Exception {
+        Object witness = null, wedding = null, place = null;
+        for (Object node : (List<?>) field(canvas, canvas.getClass(), "nodes")) {
+            String values = field(node, node.getClass(), "lines").toString();
+            if (values.contains("Hueber")) witness = node;
+            if (values.contains("1845")) wedding = node;
+            if (values.contains("Andrä")) place = node;
+        }
+        Field x = witness.getClass().getDeclaredField("x"), y = witness.getClass().getDeclaredField("y");
+        x.setAccessible(true);
+        y.setAccessible(true);
+        x.set(witness, x.get(wedding));
+        y.set(witness, y.get(place));
+    }
+
+    /** saves the last captured window for README.md, without what's around it */
+    static void readme(String name) throws Exception {
+        BufferedImage img = ImageIO.read(shots.get(shots.size() - 1).file);
+        ImageIO.write(img.getSubimage(9, 1, img.getWidth() - 17, img.getHeight() - 10), "png",
+                new File(out.getAbsoluteFile().getParentFile(), name));
     }
 
     static Rectangle screen(Component c) throws Exception {
@@ -163,19 +197,36 @@ public class Sitemap {
         return found;
     }
 
+    /** a dialog, or a frame that behaves like one */
+    static boolean isDialog(Window w) {
+        return w instanceof JDialog || w instanceof ModalFrame;
+    }
+
+    static String title(Window w) {
+        return w instanceof Frame ? ((Frame) w).getTitle() : ((Dialog) w).getTitle();
+    }
+
+    static JRootPane root(Window w) {
+        return ((RootPaneContainer) w).getRootPane();
+    }
+
+    static Container content(Window w) {
+        return ((RootPaneContainer) w).getContentPane();
+    }
+
     static Set<Window> showing() throws Exception {
         Set<Window> result = Collections.newSetFromMap(new IdentityHashMap<>());
-        edt(() -> { for (Window w : Window.getWindows()) if (w.isShowing() && w instanceof JDialog) result.add(w); });
+        edt(() -> { for (Window w : Window.getWindows()) if (w.isShowing() && isDialog(w)) result.add(w); });
         return result;
     }
 
     /** waits for a dialog that wasn't showing before */
-    static JDialog newDialog(Set<Window> before) throws Exception {
+    static Window newDialog(Set<Window> before) throws Exception {
         for (int i = 0; i < 80; ++i) {
-            final JDialog[] found = new JDialog[1];
+            final Window[] found = new Window[1];
             edt(() -> {
                 for (Window w : Window.getWindows())
-                    if (w instanceof JDialog && w.isShowing() && !before.contains(w)) found[0] = (JDialog) w;
+                    if (isDialog(w) && w.isShowing() && !before.contains(w)) found[0] = w;
             });
             if (found[0] != null) { Thread.sleep(500); return found[0]; }
             Thread.sleep(100);
@@ -184,13 +235,13 @@ public class Sitemap {
     }
 
     /** opens a dialog later on the event thread and waits for it */
-    static JDialog open(ThrowingRunnable opener) throws Exception {
+    static Window open(ThrowingRunnable opener) throws Exception {
         Set<Window> before = showing();
         SwingUtilities.invokeLater(() -> { try { opener.run(); } catch (Exception ex) { ex.printStackTrace(); } });
         return newDialog(before);
     }
 
-    static JDialog click(Container root, String text) throws Exception {
+    static Window click(Container root, String text) throws Exception {
         return open(button(root, text)::doClick);
     }
 
@@ -205,11 +256,11 @@ public class Sitemap {
         try { button(root, text); return true; } catch (IllegalStateException none) { return false; }
     }
 
-    /** closes the dialog with Cancel, No or Close, else disposes it */
-    static void close(JDialog d) throws Exception {
-        for (String text : new String[]{"Cancel", "No", "Close"}) {
-            if (hasButton(d.getRootPane(), text)) {
-                AbstractButton b = button(d.getRootPane(), text);
+    /** closes the dialog with Cancel or Close, else disposes it */
+    static void close(Window d) throws Exception {
+        for (String text : new String[]{"Cancel", "Close"}) {
+            if (hasButton(root(d), text)) {
+                AbstractButton b = button(root(d), text);
                 SwingUtilities.invokeLater(b::doClick);
                 waitGone(d);
                 return;
@@ -219,18 +270,17 @@ public class Sitemap {
         waitGone(d);
     }
 
-    /** closes the dialogs opened since, but the kept, the newest first; "discard?" questions are answered with Yes */
+    /** closes the dialogs opened since, but the kept, the newest first; "discard?" questions are answered with Discard */
     static void closeDialogs(Set<Window> before) throws Exception {
         for (int round = 0; round < 12; ++round) {
-            final List<JDialog> open = new ArrayList<>();
-            edt(() -> { for (Window w : Window.getWindows()) if (w instanceof JDialog && w.isShowing() && !before.contains(w)) open.add((JDialog) w); });
-            JDialog top = open.isEmpty() ? null : open.get(open.size() - 1);
+            final List<Window> open = new ArrayList<>();
+            edt(() -> { for (Window w : Window.getWindows()) if (isDialog(w) && w.isShowing() && !before.contains(w)) open.add(w); });
+            Window top = open.isEmpty() ? null : open.get(open.size() - 1);
             if (top == null || (kept.contains(top) && open.stream().allMatch(kept::contains))) return;
-            if (kept.contains(top)) { for (JDialog d : open) if (!kept.contains(d)) top = d; }
-            if (hasButton(top.getRootPane(), "Yes") && hasButton(top.getRootPane(), "No")
-                    && top.getTitle() != null && !top.getTitle().startsWith("Remove")) {
-                AbstractButton yes = button(top.getRootPane(), "Yes");
-                SwingUtilities.invokeLater(yes::doClick);
+            if (kept.contains(top)) { for (Window d : open) if (!kept.contains(d)) top = d; }
+            if (hasButton(root(top), "Discard")) {
+                AbstractButton discard = button(root(top), "Discard");
+                SwingUtilities.invokeLater(discard::doClick);
                 Thread.sleep(400);
             } else {
                 close(top);
@@ -238,14 +288,14 @@ public class Sitemap {
         }
     }
 
-    static void waitGone(JDialog d) throws Exception {
+    static void waitGone(Window d) throws Exception {
         for (int i = 0; i < 50; ++i) {
             final boolean[] showing = new boolean[1];
             edt(() -> showing[0] = d.isShowing());
             if (!showing[0]) return;
             Thread.sleep(100);
         }
-        throw new IllegalStateException("still showing: " + d.getTitle());
+        throw new IllegalStateException("still showing: " + title(d));
     }
 
     static JPopupMenu popup() throws Exception {
@@ -269,7 +319,7 @@ public class Sitemap {
         final JMenuItem[] item = new JMenuItem[1];
         edt(() -> { for (MenuElement e : menu.getSubElements()) if (e instanceof JMenuItem && ((JMenuItem) e).getText().equals(text)) item[0] = (JMenuItem) e; });
         if (item[0] == null) throw new IllegalStateException("no item " + text);
-        SwingUtilities.invokeLater(item[0]::doClick);
+        SwingUtilities.invokeLater(() -> { MenuSelectionManager.defaultManager().clearSelectedPath(); item[0].doClick(); });
         Thread.sleep(400);
     }
 
@@ -281,26 +331,95 @@ public class Sitemap {
         });
     }
 
+    static AbstractButton startButton(Window start, String title) throws Exception {
+        for (AbstractButton b : all(content(start), AbstractButton.class)) if (b.getText().contains(title)) return b;
+        throw new IllegalStateException("no button " + title);
+    }
+
     /** shows the demo files in a file chooser instead of the user's */
-    static void showScans(JDialog d) throws Exception {
-        edt(() -> all(d.getContentPane(), JFileChooser.class).get(0).setCurrentDirectory(scans));
+    static void showScans(Window d) throws Exception {
+        showFolder(d, scans);
+    }
+
+    static void showFolder(Window d, File folder) throws Exception {
+        edt(() -> all(content(d), JFileChooser.class).get(0).setCurrentDirectory(folder));
     }
 
     // ---- demo data
 
+    static final int PAGE_WIDTH = 700, PAGE_HEIGHT = 900, LEFT = 60, FIRST_LINE = 126, LINE_HEIGHT = 62;
+    /** a copperplate hand, else any italics */
+    static final Font SCRIPT = Arrays.asList(GraphicsEnvironment.getLocalGraphicsEnvironment()
+            .getAvailableFontFamilyNames()).contains("Edwardian Script ITC")
+            ? new Font("Edwardian Script ITC", Font.PLAIN, 62) : new Font(Font.SERIF, Font.ITALIC, 38);
+    static final String[] BAPTISM = {"Taufbuch St. Andrä", "Seite 12", "Paul Huber, Sohn der Anna",
+        "geb. 2. Jänner 1820", "Religion: rk"};
+
+    /** @return an invented page of a register, written on old paper */
     static ImmutableFileBlob image(String name, String... lines) throws Exception {
-        BufferedImage img = new BufferedImage(700, 900, BufferedImage.TYPE_INT_RGB);
+        BufferedImage img = new BufferedImage(PAGE_WIDTH, PAGE_HEIGHT, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setColor(new Color(0xf0, 0xe6, 0xcc));
-        g.fillRect(0, 0, 700, 900);
-        g.setColor(new Color(0x40, 0x30, 0x20));
-        g.setFont(new Font(Font.SERIF, Font.ITALIC, 34));
-        for (int i = 0; i < lines.length; ++i) g.drawString(lines[i], 50, 120 + 60 * i);
+        g.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+        Random random = new Random(Arrays.hashCode(lines)); //the same each time
+        for (int i = 0; i < 14; ++i) { //stains
+            g.setPaint(new RadialGradientPaint(random.nextInt(PAGE_WIDTH), random.nextInt(PAGE_HEIGHT),
+                    60 + random.nextInt(200), new float[]{0, 1},
+                    new Color[]{new Color(150, 105, 50, 26), new Color(150, 105, 50, 0)}));
+            g.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+        }
+        g.setPaint(new RadialGradientPaint(PAGE_WIDTH / 2, PAGE_HEIGHT / 2, 640, new float[]{0.55f, 1},
+                new Color[]{new Color(110, 70, 30, 0), new Color(110, 70, 30, 90)})); //dark edges
+        g.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+        g.setColor(new Color(150, 90, 70, 70)); //ruling
+        for (int i = 0; i < 12; ++i) {
+            int y = FIRST_LINE + 9 + LINE_HEIGHT * i;
+            g.drawLine(LEFT - 20, y, PAGE_WIDTH - 40, y);
+        }
+        g.setColor(new Color(0x40, 0x2c, 0x1c));
+        for (int i = 0; i < lines.length; ++i) write(g, lines, i, lines[i]);
         g.dispose();
+        for (int y = 0; y < PAGE_HEIGHT; ++y) {
+            for (int x = 0; x < PAGE_WIDTH; ++x) { //grain
+                int noise = (int) (random.nextGaussian() * 4), rgb = 0;
+                for (int shift = 0; shift < 24; shift += 8)
+                    rgb |= Math.max(0, Math.min(255, (img.getRGB(x, y) >> shift & 255) + noise)) << shift;
+                img.setRGB(x, y, rgb);
+            }
+        }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         ImageIO.write(img, "png", bytes);
         return new ImmutableFileBlob(name, bytes.toByteArray());
+    }
+
+    /** writes only that part of a line, where it is in the whole line */
+    static void write(Graphics2D g, String[] lines, int line, String part) {
+        GlyphVector glyphs = SCRIPT.createGlyphVector(new FontRenderContext(null, true, true), lines[line]);
+        int start = lines[line].indexOf(part);
+        for (int i = start; i < start + part.length(); ++i)
+            g.fill(glyphs.getGlyphOutline(i, LEFT, FIRST_LINE + LINE_HEIGHT * line));
+    }
+
+    /** @return the ink of that part of a line */
+    static Ink ink(String[] lines, int line, String part) {
+        BufferedImage img = new BufferedImage(PAGE_WIDTH, PAGE_HEIGHT, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+        g.setColor(Color.BLACK);
+        write(g, lines, line, part);
+        g.dispose();
+        return Ink.of(Bitmap.fromImage(img), 0, 0);
+    }
+
+    /** @return the object with ink stating its values: attribute, its line, its part of it, … */
+    static Instance inked(int id, String type, Map<String, Object> values, String[] lines, Object... where) {
+        Map<String, Ink> ink = new LinkedHashMap<>();
+        for (int i = 0; i < where.length; i += 3)
+            ink.put((String) where[i], ink(lines, (Integer) where[i + 1], (String) where[i + 2]));
+        return new Instance(id, type, values, ink, null);
     }
 
     /** @return evidence as a scan of the Matricula Online page */
@@ -336,11 +455,10 @@ public class Sitemap {
         scans.mkdirs();
         for (String name : new String[]{"Taufe 1820.png", "Taufe 1822.png", "Tod 1890.png", "Trauung 1845.png"})
             Files.write(new File(scans, name).toPath(), image(name, name).getData());
-        String url = "jdbc:hsqldb:mem:demo";
+        File databases = new File(dir, "Databases");
+        databases.mkdirs();
 
-        for (UIManager.LookAndFeelInfo info : UIManager.getInstalledLookAndFeels()) {
-            if ("Nimbus".equals(info.getName())) UIManager.setLookAndFeel(info.getClassName());
-        }
+        LookAndFeels.install(LookAndFeels.DEFAULT); //not the user's
         ToolTipManager.sharedInstance().setEnabled(false);
         edt(() -> {
             JFrame backdrop = new JFrame(); //hides the desktop, dialogs are captured with what's around them
@@ -352,25 +470,28 @@ public class Sitemap {
             frame.setSize(1300, 820);
             frame.setLocation(10, 10);
             frame.setVisible(true);
-            Method open = AhnungFrame.class.getDeclaredMethod("open", ConnectionSettings.class);
+            Method open = AhnungFrame.class.getDeclaredMethod("open", Component.class, DatabaseFiles.class, boolean.class);
             open.setAccessible(true);
-            open.invoke(frame, new ConnectionSettings(url, "SA", ""));
+            open.invoke(frame, frame, DatabaseFiles.inNewFolder(new File(databases, "Huber family")), true);
         });
         Project project = (Project) field(frame, AhnungFrame.class, "project");
         Schema genealogy = Schema.parseText(new String(
-                Files.readAllBytes(Paths.get("schemas/Genealogy.schema")), StandardCharsets.UTF_8));
+                Files.readAllBytes(Paths.get("schemas/genealogy.schema")), StandardCharsets.UTF_8)
+                .replace("    Person mother\n", "    Person mother,\n    Text~ religion\n"));
         edt(() -> {
             project.rewrite(genealogy, project.getEvidence());
-            Evidence a = project.addEvidence(matricula(new Evidence(image("Taufe 1820.png", "Taufbuch St. Andrä", "Seite 12",
-                    "Paul Huber, Sohn der Anna", "geb. 2. Jänner 1820", "Religion: rk")), "12")
+            Evidence a = project.addEvidence(matricula(new Evidence(image("Taufe 1820.png", BAPTISM)), "12")
                     .withSnippet(new Snippet(Arrays.asList(
-                            new Instance(1, "Person", values("forename", "Paul", "surname", "Huber", "religion", "rk",
-                                    "birth", new Reference(2), "mother", new Reference(4))),
-                            new Instance(2, "Event", values("timestamp", LocalDate.of(1820, 1, 2), "location", new Reference(3))),
-                            new Instance(3, "Location", values("name", "St. Andrä")),
-                            new Instance(4, "Person", values("forename", "Anna", "surname", "Huber"))))));
+                            inked(1, "Person", values("forename", "Paul", "surname", "Huber", "religion", "rk",
+                                    "birth", new Reference(2), "mother", new Reference(4)), BAPTISM,
+                                    "forename", 2, "Paul", "surname", 2, "Huber", "religion", 4, "rk"),
+                            inked(2, "Event", values("timestamp", LocalDate.of(1820, 1, 2), "location", new Reference(3)),
+                                    BAPTISM, "timestamp", 3, "2. Jänner 1820"),
+                            inked(3, "Location", values("name", "St. Andrä"), BAPTISM, "name", 0, "St. Andrä"),
+                            inked(4, "Person", values("forename", "Anna", "surname", "Huber"),
+                                    BAPTISM, "forename", 2, "Anna")))));
             Evidence b = project.addEvidence(matricula(new Evidence(image("Trauung 1845.png", "Trauungsbuch", "Seite 13",
-                    "Paul Huber, Weber", "Religion: rk", "∞ Theresia Moser", "am 12. Mai 1845")), "13")
+                    "Paul Huber, Weber", "Religion: rk", "mit Theresia Moser", "am 12. Mai 1845")), "13")
                     .withSnippet(new Snippet(Arrays.asList(
                             new Instance(1, "Person", values("forename", "Paul", "surname", "Huber", "religion", "rk",
                                     "occupation", new Reference(2))),
@@ -384,9 +505,15 @@ public class Sitemap {
                     .withSnippet(new Snippet(Arrays.asList(
                             new Instance(1, "Person", values("forename", "Paul", "surname", "Huber", "religion", "ev"))))));
             project.addEvidence(new Evidence(image("Firmung 1832.png", "Firmbuch")));
+            project.addEvidence(matricula(new Evidence(image("Trauzeuge 1851.png", "Trauungsbuch", "Seite 51",
+                    "Zeuge: Paul Hueber")), "51").withNote("Bound upside down, blot over the name")
+                    .withSnippet(new Snippet(Arrays.asList(
+                            new Instance(1, "Person", values("forename", "Paul", "surname", "Hueber"),
+                                    Collections.<String, ahnung.ink.Ink>emptyMap(),
+                                    "The e may belong to the blot. Huber?")))));
             project.decide(Arrays.asList(
-                    new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 1), new InstanceKey(b.getId(), 1)),
-                    new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 1), new InstanceKey(c.getId(), 1))));
+                    new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 1), new InstanceKey(c.getId(), 1),
+                            "He converted in 1870, see the letter of the vicar")));
         });
         Thread.sleep(2500);
         GraphPanel graph = (GraphPanel) field(frame, AhnungFrame.class, "pGraph");
@@ -401,11 +528,21 @@ public class Sitemap {
         // ---------------------------------------------------------------
         section("Startup");
         step("database", () -> {
-            JDialog d = open(() -> DatabaseWizard.showDialog(null));
-            capture(screen(d), d.getTitle(), "At startup, before the main window: open or create a database");
-            edt(button(d.getRootPane(), "Create new")::doClick);
-            capture(screen(d), "Create new", "Create new in it");
-            close(d);
+            Window d = open(() -> DatabaseDialog.show((parent, files, create) -> false));
+            capture(screen(d), "Start", "At startup, before the main window");
+            Window chooser = open(startButton(d, "Open existing")::doClick);
+            showFolder(chooser, databases);
+            capture(screen(chooser), title(chooser), "Open existing… at startup, or File › Open database…");
+            showFolder(chooser, new File(databases, "Huber family"));
+            capture(screen(chooser), title(chooser) + ": its folder", "Opening the folder of the database");
+            close(chooser);
+            chooser = open(startButton(d, "Create new")::doClick);
+            showFolder(chooser, databases);
+            JTextField name = all(content(chooser), JTextField.class).get(0);
+            edt(() -> name.setText("Moser family"));
+            capture(screen(chooser), title(chooser), "Create new… at startup, or File › New database…");
+            close(chooser);
+            edt(d::dispose);
         });
 
         // ---------------------------------------------------------------
@@ -416,11 +553,17 @@ public class Sitemap {
                 select.setAccessible(true);
                 select.invoke(canvas, paul[0]);
                 list.setSelectedIndex(0);
+                moveWitness(canvas);
             });
+            edt(button(graph, "Fit")::doClick);
             Thread.sleep(800);
             capture(screen(frame), "Main window",
-                    "Evidence list with ＋ ˄ ✎ 👁 ˅ －, graph with Fit · Re-layout · Merge selected · Separate… "
-                    + "and how many entities have conflicts; details of the selected entity below. Merge selected has no dialog.");
+                    "Evidence list with ＋ ✎ － ˄ ˅ below, graph with Fit · Re-layout · Show… · Merge selected… · Separate… "
+                    + "and how many entities have conflicts; details of the selected entity below.");
+            readme("main.png");
+            List<java.awt.Image> icons = AppIcon.images();
+            ImageIO.write((RenderedImage) icons.get(icons.size() - 1), "png",
+                    new File(out.getAbsoluteFile().getParentFile(), "icon.png"));
         });
         step("search", () -> {
             JTextField search = (JTextField) field(frame, AhnungFrame.class, "tfSearch");
@@ -438,7 +581,7 @@ public class Sitemap {
             Thread.sleep(600);
         });
         JMenuBar bar = frame.getJMenuBar();
-        for (int i = 0; i < 4; ++i) { //File, Ahnung, Review, Help
+        for (int i = 0; i < 4; ++i) { //File, Edit, Review, Help
             final int m = i;
             step("menu " + i, () -> {
                 JMenu menu = bar.getMenu(m);
@@ -447,6 +590,16 @@ public class Sitemap {
                 capture(union(menu, menu.getPopupMenu()), menu.getText() + " menu", "Menu bar");
             });
         }
+        step("menu look", () -> {
+            JMenu file = (JMenu) field(frame, AhnungFrame.class, "mFile");
+            JMenu menu = (JMenu) field(frame, AhnungFrame.class, "mLook");
+            edt(() -> MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[]{
+                bar, file, file.getPopupMenu(), menu, menu.getPopupMenu()}));
+            Thread.sleep(400);
+            capture(union(file, file.getPopupMenu(), menu.getPopupMenu()), menu.getText(),
+                    "File › " + menu.getText() + ": changes at once, kept for the next start");
+            edt(MenuSelectionManager.defaultManager()::clearSelectedPath);
+        });
         step("filter", () -> {
             JComboBox<?> filter = (JComboBox<?>) field(frame, AhnungFrame.class, "cbEvidenceFilter");
             edt(filter::showPopup);
@@ -458,8 +611,51 @@ public class Sitemap {
             JMenuItem conflicts = (JMenuItem) field(frame, AhnungFrame.class, "miConflicts");
             edt(conflicts::doClick);
             Thread.sleep(600);
-            capture(screen(graph), "Conflicts", "Review › " + conflicts.getText() + ": lists entities whose evidence conflicts beside the graph");
-            edt(conflicts::doClick);
+            capture(screen(graph), "Conflicts", "Review › " + conflicts.getText() + ": lists entities whose evidence conflicts, at the left of the graph");
+        });
+        step("possible matches", () -> {
+            JMenuItem matches = (JMenuItem) field(frame, AhnungFrame.class, "miMatches");
+            edt(matches::doClick);
+            JList<?> pairs = (JList<?>) field(graph, GraphPanel.class, "lMatches");
+            edt(() -> {
+                pairs.setSelectedIndex(0);
+                ((NoteArea) field(graph, GraphPanel.class, "matchNoteArea")).set("Same trade, same village");
+            });
+            Thread.sleep(800);
+            capture(screen(graph), "Possible matches", "Review › " + matches.getText()
+                    + ": lists what may be the same but wasn't merged, at the right of the graph, to decide on it, with a note");
+            edt(() -> ((NoteArea) field(graph, GraphPanel.class, "matchNoteArea")).set(null));
+            edt(matches::doClick);
+            for (AbstractButton hide : all(graph, AbstractButton.class)) //of the conflicts
+                if ("×".equals(hide.getText()) && hide.isShowing()) edt(hide::doClick);
+            JMenuItem conflicts = (JMenuItem) field(frame, AhnungFrame.class, "miConflicts");
+            if (conflicts.isSelected() || matches.isSelected()) throw new IllegalStateException("still shown");
+        });
+        step("why merged", () -> {
+            JSplitPane found = null; //the graph above the details
+            for (JSplitPane s : all(graph, JSplitPane.class)) if (s.getOrientation() == JSplitPane.VERTICAL_SPLIT) found = s;
+            final JSplitPane split = found;
+            final int before = split.getDividerLocation();
+            edt(() -> {
+                Method select = canvas.getClass().getDeclaredMethod("reveal", Entity.class);
+                select.setAccessible(true);
+                KnowledgeGraph g = (KnowledgeGraph) field(graph, GraphPanel.class, "graph");
+                for (Entity e : g.getEntities()) if (e.getMembers().size() >= 3) paul[0] = e;
+                select.invoke(canvas, paul[0]);
+                split.setDividerLocation(120);
+            });
+            Thread.sleep(600);
+            capture(screen(graph), "Details of a box", "Below the graph: values with their evidence, notes, and why its objects were merged");
+            edt(() -> split.setDividerLocation(before));
+            Thread.sleep(400);
+        });
+        step("note", () -> {
+            Evidence last = project.getEvidence().get(4);
+            Set<Window> before = showing();
+            later(graph, GraphPanel.class, "editNote", new Class<?>[]{InstanceKey.class}, new InstanceKey(last.getId(), 1));
+            Window d = newDialog(before);
+            capture(screen(d), "Note", "Box menu › Note…, or below the attributes of an object");
+            close(d);
         });
         step("double click", () -> {
             later(graph, GraphPanel.class, "openEvidence", new Class<?>[]{Entity.class, Component.class, int.class, int.class},
@@ -468,6 +664,42 @@ public class Sitemap {
             Rectangle r = union(choice);
             r.grow(80, 60);
             capture(r, "Which evidence?", "Double-click an entity of several evidence (of one evidence: opens it directly)");
+        });
+        step("types", () -> {
+            AbstractButton types = button(graph, "Show…");
+            edt(types::doClick);
+            capture(union(types, popup()), "Show…", "Show… above the graph: which types are shown");
+        });
+        step("only persons", () -> {
+            later(graph, GraphPanel.class, "showOnly", new Class<?>[]{String.class}, "Person");
+            Thread.sleep(4000);
+            capture(screen(graph), "Only persons", "Right click a box › Only Person, or Show… above the graph");
+            later(graph, GraphPanel.class, "hideTypes", new Class<?>[]{Set.class}, Collections.emptySet());
+            Thread.sleep(4000);
+        });
+        step("box menu", () -> {
+            later(graph, GraphPanel.class, "showMenu", new Class<?>[]{Entity.class, int.class, int.class}, paul[0], 320, 220);
+            JPopupMenu menu = popup();
+            Rectangle r = union(menu);
+            r.grow(80, 60);
+            capture(r, "Box menu", "Right click a box in the graph");
+            Set<Window> before = showing();
+            choose(menu, "Colour of Person…");
+            Window d = newDialog(before);
+            capture(screen(d), title(d), "Box menu › Colour of Person…, or the colour in Edit › Edit schema…: for all boxes of the type");
+        });
+        step("merge", () -> {
+            edt(() -> {
+                KnowledgeGraph g = (KnowledgeGraph) field(graph, GraphPanel.class, "graph");
+                List<Entity> two = new ArrayList<>();
+                for (Entity e : g.getEntities()) if (e.getType().equals("Person") && e.toString().contains("Paul")) two.add(e);
+                Method select = canvas.getClass().getDeclaredMethod("reveal", Collection.class);
+                select.setAccessible(true);
+                select.invoke(canvas, two);
+            });
+            Thread.sleep(500);
+            Window d = click(graph, "Merge selected…");
+            capture(screen(d), title(d), "Select entities of one type with Ctrl+click, Merge selected… above the graph or in the menu Edit");
         });
         step("separate", () -> {
             edt(() -> {
@@ -479,64 +711,82 @@ public class Sitemap {
             });
             Thread.sleep(500);
             System.out.println("  separate enabled: " + button(graph, "Separate…").isEnabled());
-            JDialog d = click(graph, "Separate…");
-            capture(screen(d), d.getTitle(), "Select an entity, Separate… in the graph toolbar");
+            Window d = click(graph, "Separate…");
+            capture(screen(d), title(d), "Select an entity, Separate… above the graph or in the menu Edit");
         });
         step("remove", () -> {
             edt(() -> list.setSelectedIndex(3));
             AbstractButton remove = button(frame.getContentPane(), "－");
-            JDialog d = open(remove::doClick);
-            capture(screen(d), d.getTitle(), "－ beside the evidence list, or Delete");
+            Window d = open(remove::doClick);
+            capture(screen(d), title(d), "－ below the evidence list, or Delete: Enter removes nothing");
             close(d);
         });
         step("help", () -> {
-            JDialog d = open(() -> Help.show(frame, Help.Topic.CONTENTS));
-            capture(screen(d), "Help", "Help › Help, F1, or ? in dialogs (opens at their topic)");
+            Window d = open(() -> Help.show(frame, Help.Topic.CONTENTS));
+            capture(screen(d), "Help", "Help › Help, F1, or ? in windows (opens at their topic)");
             edt(d::dispose);
+        });
+        step("about", () -> {
+            JMenuItem item = (JMenuItem) field(frame, AhnungFrame.class, "miAbout");
+            Window d = open(item::doClick);
+            capture(screen(d), title(d), "Help › About: version, author and the page on GitHub");
+            close(d);
         });
 
         // ---------------------------------------------------------------
         section("File menu");
         step("matricula", () -> {
             JMenuItem item = (JMenuItem) field(frame, AhnungFrame.class, "miMatricula");
-            JDialog d = open(item::doClick);
-            capture(screen(d), d.getTitle(), "File › Add from Matricula Online…; then downloads the scan and opens New evidence");
+            Window d = open(item::doClick);
+            capture(screen(d), title(d), "File › Add from Matricula Online…; then downloads the scan and opens New evidence");
+        });
+        step("report", () -> {
+            JMenuItem item = (JMenuItem) field(frame, AhnungFrame.class, "miReport");
+            Window d = open(item::doClick);
+            showFolder(d, databases);
+            JFileChooser chooser = all(content(d), JFileChooser.class).get(0);
+            edt(() -> chooser.setSelectedFile(new File(databases, "Huber family report")));
+            capture(screen(d), title(d), "File › Export report…: writes everything to a new folder");
+            edt(() -> all(content(d), JTextField.class).get(0).setText("Huber family report"));
+            SwingUtilities.invokeLater(chooser::approveSelection);
+            waitGone(d);
+            Window done = null;
+            for (int i = 0; i < 100 && done == null; ++i) { //the progress goes by itself
+                Thread.sleep(100);
+                for (Window w : showing()) if (isDialog(w) && hasButton(root(w), "Open report")) done = w;
+            }
+            if (done == null) throw new IllegalStateException("no report");
+            capture(screen(done), title(done) + ": done", "When it's written");
+            close(done);
+            if (!new File(databases, "Huber family report/report.html").isFile()) throw new IllegalStateException("no page");
         });
 
         // ---------------------------------------------------------------
         section("＋ Add evidence");
         step("file chooser", () -> {
             AbstractButton add = button(frame.getContentPane(), "＋");
-            JDialog d = open(add::doClick);
+            Window d = open(add::doClick);
             showScans(d);
-            capture(screen(d), "Choose images", "＋ beside the evidence list (system file chooser; 📂 in Name and type opens it too)");
+            capture(screen(d), "Choose images", "File › Add images…, or ＋ below the evidence list (system file chooser; 📂 beside the name of new evidence opens it too)");
         });
-        final JDialog[] adding = new JDialog[1];
+        final Window[] adding = new Window[1];
         step("new evidence", () -> {
             Set<Window> before = showing();
             later("addEvidence", new Class<?>[]{List.class}, Collections.singletonList(
                     new Evidence(image("Taufe 1822.png", "Taufbuch St. Andrä", "Seite 15", "Maria Huber", "geb. 8. Mai 1822"))));
-            JDialog first = newDialog(before);
-            before.add(first);
-            JDialog second = newDialog(before);
-            JDialog info = first.getTitle().startsWith("Name and type") ? first : second;
-            JDialog big = info == first ? second : first;
+            Window big = newDialog(before);
             adding[0] = big;
             kept.add(big);
-            capture(screen(big), "New evidence + Name and type", "Chosen images one after another; name and type are asked first, over the image");
-            NameAndTypePanel nt = all(info.getContentPane(), NameAndTypePanel.class).get(0);
+            capture(screen(big), "New evidence", "Chosen images one after another; enter first at the left what it is");
+            NameAndTypePanel nt = all(content(big), NameAndTypePanel.class).get(0);
             Evidence shown = (Evidence) field(nt, NameAndTypePanel.class, "initial");
             edt(() -> nt.set(matricula(shown, "15")));
             Thread.sleep(500);
-            capture(screen(info), "Name and type", "Type MatriculaOnline chosen: its attributes appear");
-            Thread.sleep(300);
-            AbstractButton ok = button(info.getRootPane(), "OK");
-            SwingUtilities.invokeLater(ok::doClick);
-            waitGone(info);
+            capture(screen(nt), "Name and type", "Type MatriculaOnline chosen: its attributes appear");
         });
         if (adding[0] != null) {
-            JDialog big = adding[0];
-            EvidencePanel ep = all(big.getContentPane(), EvidencePanel.class).get(0);
+            Window big = adding[0];
+            EvidencePanel ep = all(content(big), EvidencePanel.class).get(0);
             SnippetPanel sp = (SnippetPanel) field(ep, EvidencePanel.class, "pSnippet");
             step("type menu", () -> {
                 AbstractButton add = button(sp, "＋");
@@ -545,8 +795,8 @@ public class Sitemap {
                 capture(union(big, types), "Object types", "＋ beside the objects of the evidence");
                 Set<Window> before = showing();
                 choose(types, "Other type…");
-                JDialog d = newDialog(before);
-                capture(screen(d), d.getTitle() + ": other type", "Object types › Other type…");
+                Window d = newDialog(before);
+                capture(screen(d), title(d) + ": other type", "Object types › Other type…");
                 close(d);
             });
             step("object", () -> {
@@ -559,11 +809,11 @@ public class Sitemap {
                     all(pForm, JTextField.class).get(0).setText("Maria");
                 });
                 Thread.sleep(500);
-                capture(screen(big), "New evidence", "After name and type: image, objects, their form and a preview of what they say");
+                capture(screen(big), "New evidence: objects", "Name, type and note, the image, the objects, their form and a preview of what they say");
             });
             step("add attribute", () -> {
-                JDialog d = click(sp, "＋ Attribute…");
-                capture(screen(d), d.getTitle(), "＋ Attribute… below an object's form");
+                Window d = click(sp, "＋ Attribute…");
+                capture(screen(d), title(d), "＋ Attribute… below an object's form");
                 close(d);
             });
             step("change type", () -> {
@@ -586,59 +836,71 @@ public class Sitemap {
                 edt(cb::hidePopup);
             });
             step("preview menu", () -> {
-                GraphPreview preview = all(big.getContentPane(), GraphPreview.class).get(0);
+                GraphPreview preview = all(content(big), GraphPreview.class).get(0);
                 JComponent pc = (JComponent) field(preview, GraphPreview.class, "canvas");
                 rightClick(pc, 30, 30);
                 JPopupMenu p = popup();
                 Rectangle r = union(p);
                 r.grow(120, 60);
-                capture(r, "Preview menu", "Right click into the preview of the evidence dialog");
+                capture(r, "Preview menu", "Right click into the preview of the evidence window");
             });
             step("maximise", () -> {
-                AbstractButton max = (AbstractButton) field(ep, EvidencePanel.class, "btMaximise");
-                edt(max::doClick);
+                edt(() -> ((ModalFrame) big).setMaximised(true));
+                Thread.sleep(700);
+                capture(screen(big), "Maximised", "The window's maximise button, or F11");
+                edt(() -> ((ModalFrame) big).setMaximised(false));
                 Thread.sleep(500);
-                capture(screen(big), "Maximised", "🗖 over the image (🗗 restores)");
-                edt(max::doClick);
-            });
-            step("save", () -> {
-                AbstractButton save = (AbstractButton) field(ep, EvidencePanel.class, "btSave");
-                JDialog d = open(save::doClick);
-                showScans(d);
-                capture(screen(d), "Save image", "💾 over the image (system file chooser)");
-                close(d);
             });
             step("discard", () -> {
-                JDialog d = click(big.getRootPane(), "Cancel");
-                capture(screen(d), d.getTitle(), "Cancel in an evidence dialog with changes");
+                Window d = click(root(big), "Cancel");
+                capture(screen(d), title(d), "Cancel in an evidence window with changes");
             });
         }
         release();
 
         // ---------------------------------------------------------------
         section("✎ Edit evidence");
-        final JDialog[] editing = new JDialog[1];
+        final Window[] editing = new Window[1];
         step("edit", () -> {
-            JDialog d = open(() -> {
+            Window d = open(() -> {
                 Method m = AhnungFrame.class.getDeclaredMethod("editEvidence", int.class, int.class);
                 m.setAccessible(true);
                 m.invoke(frame, 0, -1);
             });
             editing[0] = d;
             kept.add(d);
-            capture(screen(d), "Edit evidence", "✎ beside the evidence list, or double-click evidence");
+            edt(() -> d.setSize(1300, 860));
+            Thread.sleep(500);
+            JPanel form = (JPanel) field(all(content(d), SnippetPanel.class).get(0), SnippetPanel.class, "pForm");
+            edt(all(form, JTextField.class).get(0)::requestFocusInWindow); //its ink gets red
+            capture(screen(d), "Edit evidence", "✎ below the evidence list, or double-click evidence; "
+                    + "the ink of the field with the focus is red, that of the other values blue");
+            readme("evidence.png");
         });
         if (editing[0] != null) {
-            JDialog edit = editing[0];
-            EvidencePanel ep = all(edit.getContentPane(), EvidencePanel.class).get(0);
+            Window edit = editing[0];
+            EvidencePanel ep = all(content(edit), EvidencePanel.class).get(0);
             step("correct", () -> {
-                AbstractButton info = (AbstractButton) field(ep, EvidencePanel.class, "btInfo");
-                JDialog d = open(info::doClick);
-                capture(screen(d), "Correct name and type", "✎ beside the evidence's name in the dialog");
-                JTextField name = all(d.getContentPane(), JTextField.class).get(0);
+                AbstractButton info = (AbstractButton) field(ep, EvidencePanel.class, "btCorrect");
+                Window d = open(info::doClick);
+                capture(screen(d), "Correct name and type", "✎ above name and type in the window: they are locked");
+                JTextField name = all(content(d), JTextField.class).get(0);
                 edt(() -> name.setText("Taufe 1820 Paul.png"));
-                JDialog confirm = click(d.getRootPane(), "OK");
-                capture(screen(confirm), "Confirm correction", "OK with changes: correcting needs the tick");
+                Window confirm = click(root(d), "OK");
+                capture(screen(confirm), "Confirm correction", "OK with changes: what they are");
+            });
+            step("save", () -> {
+                AbstractButton save = (AbstractButton) field(field(ep, EvidencePanel.class, "pInfo"), NameAndTypePanel.class, "btSave");
+                Window d = open(save::doClick);
+                showScans(d);
+                capture(screen(d), "Save image", "💾 beside the name (system file chooser)");
+                close(d);
+            });
+            step("hidden", () -> {
+                edt(button(ep, "«")::doClick);
+                Thread.sleep(500);
+                capture(screen(edit), "Edit evidence: more room for the image", "« above name and type hides them, » shows them again");
+                edt(button(ep, "»")::doClick);
             });
 
             // -----------------------------------------------------------
@@ -646,65 +908,64 @@ public class Sitemap {
             step("ink", () -> {
                 SnippetPanel sp = all(ep, SnippetPanel.class).get(0);
                 AbstractButton ink = (AbstractButton) ((Map<?, ?>) field(sp, SnippetPanel.class, "inkButtons")).get("forename");
-                JDialog editor = open(ink::doClick);
-                Set<Window> before = showing();
-                later(editor, editor.getClass(), "detect", new Class<?>[]{Rectangle.class}, new Rectangle(40, 200, 80, 55));
-                JDialog detect = newDialog(before);
-                capture(screen(detect), "Detect ink", "Rectangle or Lasso in the ink editor, then drag around the writing");
-                SwingUtilities.invokeLater(button(detect.getRootPane(), "OK")::doClick);
+                Window editor = open(ink::doClick);
+                Selection selection = (Selection) field(editor, editor.getClass(), "selection");
+                Rectangle word = ink(BAPTISM, 2, "Paul").getBounds();
+                word.grow(4, 5);
+                edt(() -> selection.select(ShapeSelector.mask(word, false,
+                        selection.getArea().getWidth(), selection.getArea().getHeight()), Selection.Mode.REPLACE));
+                Window detect = click(root(editor), "Detect ink");
+                edt(() -> {
+                    detect.setSize(1240, 600);
+                    detect.setLocationRelativeTo(editor);
+                    all(content(detect), JComboBox.class).get(0).setSelectedIndex(1); //two cutoffs keep the hairlines
+                });
+                Thread.sleep(500);
+                edt(button(root(detect), "Fit")::doClick);
+                capture(screen(detect), "Detect ink", "Select the writing in the ink editor, then Detect ink");
+                readme("ink.png");
+                SwingUtilities.invokeLater(button(root(detect), "OK")::doClick);
                 waitGone(detect);
-                capture(screen(editor), "Ink editor", "✒ beside a value in an evidence dialog: its ink is red");
-                JDialog verify = click(editor.getRootPane(), "Verify");
-                capture(screen(verify), verify.getTitle(), "Verify in the ink editor");
+                capture(screen(editor), "Ink editor", "✒ beside a value in an evidence window: its ink is red");
+                Window verify = click(root(editor), "Verify");
+                capture(screen(verify), title(verify), "Verify in the ink editor");
                 close(verify);
-                edt(button(editor.getRootPane(), "Undo")::doClick); //nothing to discard then
+                edt(button(root(editor), "Undo")::doClick); //nothing to discard then
                 close(editor);
             });
         }
         release();
 
         // ---------------------------------------------------------------
-        section("👁 View evidence");
-        final JDialog[] viewing = new JDialog[1];
-        step("view", () -> {
-            edt(() -> list.setSelectedIndex(0));
-            AbstractButton view = button(frame.getContentPane(), "👁");
-            JDialog d = open(view::doClick);
-            viewing[0] = d;
-            kept.add(d);
-            capture(screen(d), "View evidence", "👁 beside the evidence list: nothing can be changed");
-        });
-        if (viewing[0] != null) {
-            EvidencePanel ep = all(viewing[0].getContentPane(), EvidencePanel.class).get(0);
-            step("view info", () -> {
-                AbstractButton info = (AbstractButton) field(ep, EvidencePanel.class, "btInfo");
-                JDialog d = open(info::doClick);
-                capture(screen(d), "Name and type", "👁 beside the evidence's name in the dialog");
-            });
-        }
-        release();
-
-        // ---------------------------------------------------------------
-        section("Ahnung › Edit schema");
-        final JDialog[] schema = new JDialog[1];
+        section("Edit › Edit schema");
+        final Window[] schema = new Window[1];
         step("schema", () -> {
             JMenuItem item = (JMenuItem) field(frame, AhnungFrame.class, "miSchema");
-            JDialog d = open(item::doClick);
+            Window d = open(item::doClick);
             schema[0] = d;
             kept.add(d);
-            capture(screen(d), "Edit schema: object types", "Ahnung › Edit schema…");
+            JList<?> types = all(content(d), JList.class).get(0);
+            edt(() -> types.setSelectedIndex(0)); //Person
+            Thread.sleep(300);
+            capture(screen(d), "Edit schema: object types", "Edit › Edit schema…; what many share, e.g. a religion, doesn't identify");
         });
         if (schema[0] != null) {
-            JDialog d = schema[0];
-            JTabbedPane tabs = all(d.getContentPane(), JTabbedPane.class).get(0);
+            Window d = schema[0];
+            JTabbedPane tabs = all(content(d), JTabbedPane.class).get(0);
             step("new type", () -> {
-                JDialog ask = click(tabs.getSelectedComponent() instanceof Container ? (Container) tabs.getSelectedComponent() : d, "＋");
-                capture(screen(ask), ask.getTitle(), "＋ below the types");
+                Window ask = click(tabs.getSelectedComponent() instanceof Container ? (Container) tabs.getSelectedComponent() : d, "＋");
+                capture(screen(ask), title(ask), "＋ below the types");
                 close(ask);
             });
+            step("colour presets", () -> {
+                AbstractButton presets = button(root(d), "Colour presets");
+                edt(presets::doClick);
+                capture(union(d, popup()), "Colour presets", "Colour presets below the types: colours all of them at once");
+                edt(MenuSelectionManager.defaultManager()::clearSelectedPath);
+            });
             step("from usage", () -> {
-                JDialog ask = click(d.getRootPane(), "Add what objects use");
-                capture(screen(ask), ask.getTitle(), "Add what objects use: the types and attributes evidence uses that the schema lacks");
+                Window ask = click(root(d), "Add what objects use");
+                capture(screen(ask), title(ask), "Add what objects use: the types and attributes evidence uses that the schema lacks");
                 close(ask);
             });
             step("evidence types", () -> {
@@ -716,11 +977,11 @@ public class Sitemap {
         release();
 
         // ---------------------------------------------------------------
-        section("Ahnung › Manual decisions");
+        section("Review › Manual decisions");
         step("decisions", () -> {
             JMenuItem item = (JMenuItem) field(frame, AhnungFrame.class, "miDecisions");
-            JDialog d = open(item::doClick);
-            capture(screen(d), d.getTitle(), "Ahnung › Manual decisions…: merges and separations, to take back");
+            Window d = open(item::doClick);
+            capture(screen(d), title(d), "Review › Manual decisions…: merges and separations with their notes, to change them or take them back");
         });
 
         edt(project::close);
@@ -794,7 +1055,7 @@ public class Sitemap {
         g.fillRect(0, 0, WIDTH, height);
         g.setColor(new Color(0x222222));
         g.setFont(titleFont);
-        g.drawString("Ahnung — every window, dialog and menu", MARGIN, MARGIN + 40);
+        g.drawString("Ahnung — every window and menu", MARGIN, MARGIN + 40);
         g.setFont(howFont.deriveFont(20f));
         g.setColor(new Color(0x555555));
         g.drawString("Grouped by where they are reached from; under each: how to get there. "

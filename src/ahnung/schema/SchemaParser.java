@@ -1,5 +1,6 @@
 package ahnung.schema;
 
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -17,12 +18,17 @@ import java.util.Set;
  * type Event { Date timestamp, Location location }
  * type Person { Text forename, Text surname, Event birth, Event death }
  * </pre>
- * Each attribute is its value type and its name: Text, Date or a type of
- * the same text, which may come later or be the type itself
- * ({@code Person father}). Separators (',' or ';') are optional.
+ * Each attribute is its value type and its name: Text, Number, Date or a type
+ * of the same text, which may come later or be the type itself
+ * ({@code Person father}). Separators (',' or ';') are optional. A colour
+ * after an object type's name is that of its boxes in the graph
+ * ({@code type Person #F0B2F7 { Text forename }}).
  * <p>
- * Attributes of evidence types are Text or Date, a '!' after the value type
- * makes them required ({@code type ChurchRecord { Text! parish, Text page }}).
+ * A '~' after Text, Number or Date says that agreeing on it doesn't make objects
+ * the same, as many share it ({@code type Person { Text name, Text~ religion }}).
+ * <p>
+ * Attributes of evidence types are Text, Number or Date, a '!' after the value
+ * type makes them required ({@code type ChurchRecord { Text! parish, Text page }}).
  * In a text with both kinds of types, evidence types are marked:
  * {@code evidence type ChurchRecord { Text! parish, Text page }}.
  */
@@ -35,7 +41,7 @@ final class SchemaParser {
 
 
     private enum Kind {
-        IDENTIFIER, OPEN, CLOSE, SEPARATOR, REQUIRED, END
+        IDENTIFIER, COLOR, OPEN, CLOSE, SEPARATOR, REQUIRED, IDENTIFYING, NOT_IDENTIFYING, END
     }
 
     private static final class Token {
@@ -56,25 +62,31 @@ final class SchemaParser {
     }
 
     private static final class RawAttribute {
-        final Token valueType, required, name;
+        final Token valueType, mark, name;
 
-        /** @param required the '!', null if not required */
-        RawAttribute(final Token valueType, final Token required, final Token name) {
+        /** @param mark the '!', '=' or '~', null if there is none */
+        RawAttribute(final Token valueType, final Token mark, final Token name) {
             this.valueType = valueType;
-            this.required = required;
+            this.mark = mark;
             this.name = name;
+        }
+
+        boolean is(final Kind kind) {
+            return mark!=null && mark.kind==kind;
         }
     }
 
     private static final class RawType {
         /** whether it was marked as an evidence type */
         final boolean marked;
-        final Token name;
+        final Token name, color;
         final List<RawAttribute> attributes = new ArrayList<>();
 
-        RawType(final boolean marked, final Token name) {
+        /** @param color null if it has none */
+        RawType(final boolean marked, final Token name, final Token color) {
             this.marked = marked;
             this.name = name;
+            this.color = color;
         }
     }
 
@@ -93,8 +105,8 @@ final class SchemaParser {
 
 
     /**
-     * @param evidenceTypes whether the text has evidence types: Text and Date
-     *        attributes, maybe required; else object types
+     * @param evidenceTypes whether the text has evidence types: Text, Number and
+     *        Date attributes, maybe required; else object types
      */
     static List<Type> parse(final String text, final boolean evidenceTypes) throws SchemaException {
         final SchemaParser parser = new SchemaParser(text, evidenceTypes);
@@ -191,6 +203,21 @@ final class SchemaParser {
             case '!':
                 current = new Token(Kind.REQUIRED, "!", l, col);
                 return;
+            case '=':
+                current = new Token(Kind.IDENTIFYING, "=", l, col);
+                return;
+            case '~':
+                current = new Token(Kind.NOT_IDENTIFYING, "~", l, col);
+                return;
+            case '#':
+                while(position<text.length() && Character.isJavaIdentifierPart(peek(0))) {
+                    step();
+                }
+                current = new Token(Kind.COLOR, text.substring(start, position), l, col);
+                if(!current.text.matches("#[0-9A-Fa-f]{6}")) {
+                    throw error(current, "'" + current.text + "' is no colour, write it like #F0B2F7");
+                }
+                return;
             default:
                 throw error(new Token(Kind.END, "", l, col), "Unexpected character '" + c + "'");
         }
@@ -224,18 +251,21 @@ final class SchemaParser {
                 throw error(current, "Expected '" + TYPE_KEYWORD + "' but found " + current.describe());
             }
             advance();
-            final RawType raw = new RawType(marked, expect(Kind.IDENTIFIER, "a type name"));
+            final Token typeName = expect(Kind.IDENTIFIER, "a type name");
+            final Token color = current.kind==Kind.COLOR ? expect(Kind.COLOR, "a colour") : null;
+            final RawType raw = new RawType(marked, typeName, color);
             expect(Kind.OPEN, "'{'");
             while(current.kind==Kind.IDENTIFIER && !at(TYPE_KEYWORD)) {
                 final Token valueType = current;
                 advance();
-                Token required = null;
-                if(current.kind == Kind.REQUIRED) {
-                    required = current;
+                Token mark = null;
+                if(current.kind==Kind.REQUIRED || current.kind==Kind.IDENTIFYING
+                        || current.kind==Kind.NOT_IDENTIFYING) {
+                    mark = current;
                     advance();
                 }
                 final Token name = expect(Kind.IDENTIFIER, "an attribute name after '" + valueType.text + "'");
-                raw.attributes.add(new RawAttribute(valueType, required, name));
+                raw.attributes.add(new RawAttribute(valueType, mark, name));
                 if(current.kind == Kind.SEPARATOR) {
                     advance();
                 }
@@ -259,6 +289,9 @@ final class SchemaParser {
             if(byName.put(name, raw) != null) {
                 throw error(raw.name, "Type '" + name + "' is defined twice");
             }
+            if(evidenceTypes && raw.color!=null) {
+                throw error(raw.color, "Evidence types have no colour, only object types are boxes in the graph");
+            }
         }
 
         final List<Type> types = new ArrayList<>();
@@ -267,28 +300,42 @@ final class SchemaParser {
             final List<Attribute> attributes = new ArrayList<>();
             for(final RawAttribute attribute : raw.attributes) {
                 final String valueType = attribute.valueType.text;
-                if(Primitive.of(valueType) == null) {
+                final boolean reference = Primitive.of(valueType) == null;
+                if(reference) {
                     if(evidenceTypes) {
                         throw error(attribute.valueType, "Unknown value type '" + valueType
-                                + "', attributes of evidence types are Text or Date");
+                                + "', attributes of evidence types are Text, Number or Date");
                     }
                     if(!byName.containsKey(valueType)) {
                         throw error(attribute.valueType, "Unknown value type '" + valueType
-                                + "', use Text, Date or a type of this schema");
+                                + "', use Text, Number, Date or a type of this schema");
                     }
                 }
-                if(!evidenceTypes && attribute.required!=null) {
-                    throw error(attribute.required, "Attributes of object types can't be required (!):"
+                if(!evidenceTypes && attribute.is(Kind.REQUIRED)) {
+                    throw error(attribute.mark, "Attributes of object types can't be required (!):"
                             + " evidence states what it states, only evidence types' attributes can");
+                }
+                if(evidenceTypes && attribute.mark!=null && !attribute.is(Kind.REQUIRED)) {
+                    throw error(attribute.mark, "Attributes of evidence types never identify,"
+                            + " only objects are merged: " + attribute.mark.text + " is for those of object types");
+                }
+                if(reference && attribute.is(Kind.NOT_IDENTIFYING)) {
+                    throw error(attribute.mark, "References don't identify anyway:"
+                            + " leave out the ~, it's for Text, Number and Date");
+                }
+                if(!reference && attribute.is(Kind.IDENTIFYING)) {
+                    throw error(attribute.mark, "Texts, numbers and dates identify anyway:"
+                            + " leave out the =, it's for references");
                 }
                 final String name = attribute.name.text;
                 if(!names.add(name)) {
                     throw error(attribute.name, "Attribute '" + name
                             + "' is defined twice in type '" + raw.name.text + "'");
                 }
-                attributes.add(new Attribute(name, valueType, attribute.required != null));
+                attributes.add(new Attribute(name, valueType, attribute.is(Kind.REQUIRED),
+                        reference ? attribute.is(Kind.IDENTIFYING) : !attribute.is(Kind.NOT_IDENTIFYING)));
             }
-            types.add(new Type(raw.name.text, attributes));
+            types.add(new Type(raw.name.text, raw.color!=null ? Color.decode(raw.color.text) : null, attributes));
         }
         return types;
     }

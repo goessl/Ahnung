@@ -12,6 +12,7 @@ import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Point2D;
 import java.util.Objects;
+import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 
 
@@ -19,11 +20,12 @@ import javax.swing.SwingUtilities;
 /**
  * Round pen & eraser for a {@link Bitmap} shown in a {@link LayeredImagePanel}:
  * while active, dragging with the left mouse button draws (pen) or erases
- * (eraser); the right button does the opposite. The middle button still
- * pans, the wheel still zooms.
+ * (eraser); the right button does the opposite. If something is selected,
+ * only within the {@link Selection}. The middle button still pans, the wheel
+ * still zooms.
  *
  * <p>The diameter is in image pixels. The brush snaps to the pixel grid
- * (odd diameters to pixel centers, even ones to pixel corners), so the same
+ * (odd diameters to pixel centres, even ones to pixel corners), so the same
  * diameter always paints the same shape, and a stroke is interpolated so
  * fast moves leave no gaps. An outline shows where it would paint.</p>
  *
@@ -45,12 +47,14 @@ public class BrushTool {
     private final Layer bitmapLayer;
     /** Makes every stroke one undoable edit. */
     private final BitmapRecorder recorder;
+    private final Selection selection;
+    private final Consumer<String> status;
     private final OutlineLayer outline = new OutlineLayer();
 
     /** {@code null} if inactive. */
     private Mode mode = null;
     private int diameter = DEFAULT_DIAMETER;
-    /** While stroking: what is painted, and the last brush center (snapped). */
+    /** While stroking: what is painted, and the last brush centre (snapped). */
     private Boolean strokeValue;
     private Point2D.Double last;
     /** Where the brush would paint (snapped), {@code null} if the mouse is outside. */
@@ -65,12 +69,16 @@ public class BrushTool {
     /**
      * @param recorder Of the bitmap to paint: every stroke becomes one undoable edit.
      * @param bitmapLayer Shows the bitmap: signalled after every change.
+     * @param status Gets a message if a stroke changed nothing, e.g. beside the selection.
      */
-    public BrushTool(final LayeredImagePanel viewer, final BitmapRecorder recorder, final Layer bitmapLayer) {
+    public BrushTool(final LayeredImagePanel viewer, final BitmapRecorder recorder, final Layer bitmapLayer,
+            final Selection selection, final Consumer<String> status) {
         this.viewer = Objects.requireNonNull(viewer);
         this.recorder = Objects.requireNonNull(recorder);
         bitmap = recorder.getBitmap();
         this.bitmapLayer = Objects.requireNonNull(bitmapLayer);
+        this.selection = Objects.requireNonNull(selection);
+        this.status = Objects.requireNonNull(status);
         final MouseHandler mouseHandler = new MouseHandler();
         viewer.getView().addMouseListener(mouseHandler);
         viewer.getView().addMouseMotionListener(mouseHandler);
@@ -122,7 +130,7 @@ public class BrushTool {
         outline.contentChanged();
     }
 
-    /** Snaps a brush center to the grid: odd diameters to pixel centers, even ones to corners. */
+    /** Snaps a brush centre to the grid: odd diameters to pixel centres, even ones to corners. */
     private Point2D.Double snap(final double x, final double y) {
         return diameter % 2 == 1
                 ? new Point2D.Double(Math.floor(x) + 0.5, Math.floor(y) + 0.5)
@@ -135,10 +143,10 @@ public class BrushTool {
     }
 
     private void stamp(final Point2D.Double center) {
-        bitmap.fillCircle(center.x, center.y, diameter, strokeValue);
+        bitmap.fillCircle(center.x, center.y, diameter, strokeValue, selection.getLimit());
     }
 
-    /** Paints from the last center to the new one, without gaps. */
+    /** Paints from the last centre to the new one, without gaps. */
     private void strokeTo(final Point2D.Double target) {
         // Steps short enough that consecutive stamps overlap or touch
         final double step = Math.max(0.5, diameter / 4.0);
@@ -160,8 +168,9 @@ public class BrushTool {
         if(strokeValue != null && last != null) {
             lastEnd = last;
         }
-        if(strokeValue != null && recorder.isRecording()) {
-            recorder.end(strokeValue ? "Draw" : "Erase");
+        if(strokeValue != null && recorder.isRecording()
+                && recorder.end(strokeValue ? "Draw" : "Erase") == null && !selection.isEmpty()) {
+            status.accept("Nothing changed: pen & eraser only work inside the selection · Ctrl + D: deselect");
         }
         strokeValue = null;
         last = null;

@@ -74,7 +74,7 @@
     <!--
     The libraries BetterSwing needs at runtime (Commons IO), which NetBeans
     doesn't copy, the schema files to import, where the file chooser looks for
-    them, and the licenses.
+    them, and the licences.
     -->
     <target name="-post-jar">
         <copy todir="${dist.dir}/lib">

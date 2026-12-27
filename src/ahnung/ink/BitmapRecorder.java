@@ -8,7 +8,7 @@ import javax.swing.undo.UndoableEdit;
 
 /**
  * Turns changes of a {@link Bitmap} into undoable edits, whatever made them
- * (brush strokes, removed regions, binarizing): {@link #begin()} remembers
+ * (brush strokes, removed regions, binarising): {@link #begin()} remembers
  * the bitmap, {@link #end(String)} posts the difference as one
  * {@link BitmapEdit}, if there is any.
  *

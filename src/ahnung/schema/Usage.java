@@ -70,7 +70,7 @@ public final class Usage {
         }
     }
 
-    /** @return Text, Date or the type of the referenced object; null if it isn't there */
+    /** @return Text, Number, Date or the type of the referenced object; null if it isn't there */
     private static String valueTypeOf(final Snippet snippet, final Object value) {
         if(value instanceof Reference) {
             final Instance target = snippet.getInstance(((Reference)value).getTarget());

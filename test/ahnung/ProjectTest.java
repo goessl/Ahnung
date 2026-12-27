@@ -95,13 +95,13 @@ public class ProjectTest {
         final Evidence a = project.addEvidence(evidence("a", person(5, "Paul"), person(2, "Maria")));
         final Evidence b = project.addEvidence(evidence("b", person(1, "Paul"), person(2, "Maria")));
         project.setDecisions(Arrays.asList(
-                new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 5), new InstanceKey(b.getId(), 1)),
+                new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 5), new InstanceKey(b.getId(), 1), "why"),
                 new Decision(Decision.Kind.DISTINCT, new InstanceKey(a.getId(), 2), new InstanceKey(b.getId(), 2))));
 
         final Evidence renumbered = a.withSnippet(a.getSnippet().renumbered());
         project.setEvidence(0, renumbered, a.getSnippet().renumbering());
         final List<Decision> expected = Arrays.asList(
-                new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 1), new InstanceKey(b.getId(), 1)),
+                new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 1), new InstanceKey(b.getId(), 1), "why"),
                 new Decision(Decision.Kind.DISTINCT, new InstanceKey(a.getId(), 2), new InstanceKey(b.getId(), 2)));
         assertEquals(expected, project.getDecisions());
         assertEquals(renumbered, stored().getEvidence().get(0));
@@ -217,6 +217,16 @@ public class ProjectTest {
         assertNull(stored.getType());
         assertEquals("the values stay", Collections.singletonMap("parish", "St. Andrä"), stored.getValues());
         assertTrue("stored as fitted", stored().getWarnings().isEmpty());
+    }
+
+    @Test
+    public void colorsAreStoredAndLeaveTheEvidenceAlone() throws Exception {
+        project.setSchema(ahnung.schema.Schema.parse("", "type Person { Text forename }"));
+        final Evidence a = project.addEvidence(evidence("a", person(1, "Paul")));
+        project.setSchema(project.getSchema().withColor("Person", java.awt.Color.RED));
+        assertSame(a, project.getEvidence().get(0));
+        assertEquals(java.awt.Color.RED, stored().getSchema().getObjectType("Person").getColor());
+        assertEquals(project.getSchema(), stored().getSchema());
     }
 
     @Test

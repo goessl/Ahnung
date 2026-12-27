@@ -1,8 +1,8 @@
 package ahnung;
 
 import ahnung.db.AhnungDatabase;
-import ahnung.db.ConnectionSettings;
-import ahnung.db.DatabaseWizard;
+import ahnung.db.DatabaseDialog;
+import ahnung.db.DatabaseFiles;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.EvidenceCellRenderer;
 import ahnung.evidence.EvidenceFilter;
@@ -14,13 +14,13 @@ import ahnung.graph.GraphPanel;
 import ahnung.graph.InstanceKey;
 import ahnung.graph.Member;
 import ahnung.matricula.MatriculaOnline;
+import ahnung.report.ReportDialog;
 import ahnung.schema.Schema;
 import ahnung.schema.SchemaChange;
 import ahnung.schema.SchemaEditor;
 import ahnung.schema.SchemaMigration;
 import betterswing.blobs.ImmutableFileBlob;
 import betterswing.editor.Confirmed;
-import betterswing.editor.EditorDialog;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -38,6 +38,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.File;
 import java.io.IOException;
 import java.net.URI;
 import java.sql.SQLException;
@@ -52,6 +53,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.swing.AbstractAction;
 import javax.swing.Box;
+import javax.swing.ButtonGroup;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JDialog;
@@ -59,8 +61,10 @@ import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JProgressBar;
+import javax.swing.JRadioButtonMenuItem;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -68,8 +72,6 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.Timer;
-import javax.swing.UIManager;
-import javax.swing.UnsupportedLookAndFeelException;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.ListDataEvent;
@@ -80,7 +82,7 @@ import javax.swing.event.ListDataListener;
 /**
  * The main window: the evidence list at the left, the knowledge graph merged
  * from it at the right, the menus and the search above. Opens a database
- * first, chosen with the database wizard or given as arguments.
+ * first, chosen in the start dialog or given as argument.
  */
 public class AhnungFrame extends JFrame {
 
@@ -114,6 +116,12 @@ public class AhnungFrame extends JFrame {
             this.hint = hint;
         }
 
+        /** Else the menu bar would stretch it. */
+        @Override
+        public Dimension getMaximumSize() {
+            return getPreferredSize();
+        }
+
         @Override
         protected void paintComponent(final Graphics g) {
             super.paintComponent(g);
@@ -139,7 +147,9 @@ public class AhnungFrame extends JFrame {
 
     public AhnungFrame() {
         initComponents();
+        setIconImages(AppIcon.images());
         initSearch();
+        initLook();
 
         cbEvidenceFilter.setRenderer(new DefaultListCellRenderer() {
             @Override
@@ -177,10 +187,8 @@ public class AhnungFrame extends JFrame {
         evidenceRenderer.setSchema(project.getSchema());
         lEvidenceList.setCellRenderer(evidenceRenderer);
         updateEvidenceButtons();
-        //cells of one size, as wide as the list: else the list renders all
-        //cells to measure them, and makes thumbnails of all evidence
-        lEvidenceList.setFixedCellHeight(evidenceRenderer.getListCellRendererComponent(lEvidenceList,
-                EvidenceCellRenderer.PROTOTYPE, 0, false, false).getPreferredSize().height);
+        updateGraphItems();
+        updateEvidenceHeight();
         spEvidenceList.getViewport().addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(final ComponentEvent e) {
@@ -218,18 +226,24 @@ public class AhnungFrame extends JFrame {
             }
         });
 
-        miHelp.setAccelerator(Help.KEY);
-        miConflicts.setToolTipText("Lists the entities whose evidence conflicts beside the graph, to review them");
+        initKeys();
+        miConflicts.setToolTipText("Lists the entities whose evidence conflicts, at the left of the graph");
+        miMatches.setToolTipText("Lists entities that may be the same, at the right of the graph, to decide on them");
+        miDecisions.setToolTipText("What you merged and separated by hand, to take it back");
 
         pGraph.setChangeListener(() -> {
             updateSearchStatus();
             updateConflicts();
+            updateMatches();
         });
         pGraph.setProject(project);
         pGraph.setEvidenceOpener(this::openEvidence);
         pGraph.addSelectionListener(e -> onGraphSelection());
         project.addPropertyChangeListener(e -> {
             if(Project.DATABASE_PROPERTY.equals(e.getPropertyName())) {
+                clearSearch(); //of the one before
+                setEvidenceFilter(EvidenceFilter.all());
+                lastMatriculaPage = "";
                 updateTitle();
             } else if(Project.SCHEMA_PROPERTY.equals(e.getPropertyName())) {
                 evidenceRenderer.setSchema(project.getSchema());
@@ -250,13 +264,69 @@ public class AhnungFrame extends JFrame {
 
 
 
+    /** The keys of the menus: Alt and the underlined letter, or directly the one beside an item. */
+    private void initKeys() {
+        setKeys(mFile, 'F', null);
+        setKeys(miNew, 'N', KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK));
+        setKeys(miOpen, 'O', KeyStroke.getKeyStroke(KeyEvent.VK_O, InputEvent.CTRL_DOWN_MASK));
+        setKeys(miAdd, 'I', KeyStroke.getKeyStroke(KeyEvent.VK_I, InputEvent.CTRL_DOWN_MASK));
+        setKeys(miMatricula, 'M', null);
+        setKeys(miReport, 'E', KeyStroke.getKeyStroke(KeyEvent.VK_E, InputEvent.CTRL_DOWN_MASK));
+        setKeys(mLook, 'L', null);
+        setKeys(miExit, 'X', KeyStroke.getKeyStroke(KeyEvent.VK_Q, InputEvent.CTRL_DOWN_MASK));
+        setKeys(mEdit, 'E', null);
+        setKeys(miSchema, 'S', null);
+        setKeys(miMerge, 'M', KeyStroke.getKeyStroke(KeyEvent.VK_M, InputEvent.CTRL_DOWN_MASK));
+        setKeys(miSeparate, 'P', KeyStroke.getKeyStroke(KeyEvent.VK_M,
+                InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
+        setKeys(miFind, 'F', KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK));
+        setKeys(mReview, 'R', null);
+        setKeys(miConflicts, 'C', null);
+        setKeys(miMatches, 'P', null);
+        setKeys(miDecisions, 'M', null);
+        setKeys(mHelp, 'H', null);
+        setKeys(miHelp, 'H', Help.KEY);
+        setKeys(miAbout, 'A', null);
+    }
+
+    /** @param direct null if there is none */
+    private static void setKeys(final JMenuItem item, final char letter, final KeyStroke direct) {
+        item.setMnemonic(letter);
+        if(direct != null) {
+            item.setAccelerator(direct);
+        }
+    }
+
+    /** The menu to choose the look and feel. */
+    private void initLook() {
+        final ButtonGroup looks = new ButtonGroup();
+        for(final String name : LookAndFeels.getNames()) {
+            final JMenuItem item = new JRadioButtonMenuItem(name, name.equals(LookAndFeels.getCurrent()));
+            item.addActionListener(e -> SwingUtilities.invokeLater(() -> { //the menu has closed then
+                LookAndFeels.change(name);
+                updateEvidenceHeight(); //its font may be another
+                Settings.setLookAndFeel(name);
+            }));
+            looks.add(item);
+            mLook.add(item);
+        }
+    }
+
+    /**
+     * Cells of one size, as wide as the list: else the list renders all cells
+     * to measure them, and makes thumbnails of all evidence.
+     */
+    private void updateEvidenceHeight() {
+        lEvidenceList.setFixedCellHeight(evidenceRenderer.getListCellRendererComponent(lEvidenceList,
+                EvidenceCellRenderer.PROTOTYPE, 0, false, false).getPreferredSize().height);
+    }
+
     /** The search field at the right of the menu bar. */
     private void initSearch() {
         searchTimer.setRepeats(false);
         tfSearch.setToolTipText("<html>Shows only the evidence and entities with all these words,"
                 + "<br>ignoring case and accents. Types count too, e.g. <i>Person Huber</i>."
                 + "<br>Enter: next entity, Shift+Enter: previous, Esc: clear</html>");
-        tfSearch.setMaximumSize(tfSearch.getPreferredSize());
         tfSearch.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(final DocumentEvent e) {
@@ -273,15 +343,6 @@ public class AhnungFrame extends JFrame {
         bind(tfSearch, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK),
                 "previousMatch", () -> revealMatch(-1));
         bind(tfSearch, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "clearSearch", this::clearSearch);
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(
-                KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK), "search");
-        getRootPane().getActionMap().put("search", new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                tfSearch.requestFocusInWindow();
-                tfSearch.selectAll();
-            }
-        });
         lSearch.setForeground(Color.DARK_GRAY);
         mbMenuBar.add(Box.createHorizontalGlue());
         mbMenuBar.add(lSearch);
@@ -350,19 +411,32 @@ public class AhnungFrame extends JFrame {
         final int count = pGraph.getConflictCount();
         miConflicts.setText(count==0 ? "Conflicts" : "Conflicts (" + count + ")");
         miConflicts.setForeground(count==0 ? null : GraphPanel.CONFLICT_COLOR);
+        miConflicts.setSelected(pGraph.isConflictsShown());
+    }
+
+    /** Says in Review › Possible matches how many pairs of entities may be the same. */
+    private void updateMatches() {
+        final int count = pGraph.getPossibleMatchCount();
+        miMatches.setText(count<0 ? "Possible matches (…)"
+                : count==0 ? "Possible matches" : "Possible matches (" + count + ")");
+        miMatches.setSelected(pGraph.isPossibleMatchesShown());
     }
 
     private void updateTitle() {
         final AhnungDatabase database = project.getDatabase();
-        setTitle("Ahnung - " + (database!=null ? database.getName() : "no database"));
+        setTitle((database!=null ? database.getName() + " – " : "") + "Ahnung");
     }
 
     private void showError(final String title, final Exception ex) {
+        showError(this, title, ex);
+    }
+
+    private static void showError(final Component parent, final String title, final Exception ex) {
         LOGGER.log(Level.INFO, title, ex);
         final String message = ex instanceof SQLException
                                ? SqlExceptions.describe((SQLException)ex)
                                : ex.getMessage();
-        JOptionPane.showMessageDialog(this, message, title, JOptionPane.ERROR_MESSAGE);
+        JOptionPane.showMessageDialog(parent, message, title, JOptionPane.ERROR_MESSAGE);
     }
 
     private static JScrollPane textList(final String intro, final List<String> lines) {
@@ -378,9 +452,9 @@ public class AhnungFrame extends JFrame {
         return new JScrollPane(area);
     }
 
-    private void showWarnings(final List<String> warnings) {
+    private static void showWarnings(final Component parent, final List<String> warnings) {
         if(!warnings.isEmpty()) {
-            JOptionPane.showMessageDialog(this,
+            JOptionPane.showMessageDialog(parent,
                     textList("The schema hasn't got the type of this evidence, it's shown without type:",
                             warnings),
                     "Unknown evidence types", JOptionPane.WARNING_MESSAGE);
@@ -443,7 +517,6 @@ public class AhnungFrame extends JFrame {
         final boolean selected = !lEvidenceList.isSelectionEmpty();
         final boolean all = showsAll();
         btEvidenceListEdit.setEnabled(selected);
-        btEvidenceListView.setEnabled(selected);
         btEvidenceListRemove.setEnabled(selected);
         btEvidenceListUp.setEnabled(selected && all);
         btEvidenceListDown.setEnabled(selected && all);
@@ -519,7 +592,14 @@ public class AhnungFrame extends JFrame {
         pGraph.setHighlightedEvidence(ids);
     }
 
+    /** The items of the Edit menu act on the selected entities, like the buttons above the graph. */
+    private void updateGraphItems() {
+        miMerge.setEnabled(pGraph.canMerge());
+        miSeparate.setEnabled(pGraph.canSeparate());
+    }
+
     private void onGraphSelection() {
+        updateGraphItems();
         final Set<String> ids = new HashSet<>();
         for(final Entity entity : pGraph.getSelectedEntities()) {
             for(final Member member : entity.getMembers()) {
@@ -543,7 +623,7 @@ public class AhnungFrame extends JFrame {
         panel.set(stored);
         panel.selectInstance(instanceId);
         while(true) { //the same panel again: it knows what was changed
-            final Confirmed<Evidence> edited = EditorDialog.showEditDialog(
+            final Confirmed<Evidence> edited = EditorFrame.showEditFrame(
                     this, "Edit evidence: " + stored, panel);
             if(edited.isEmpty()) {
                 return false;
@@ -580,10 +660,9 @@ public class AhnungFrame extends JFrame {
         for(int i=0; i<added.size(); ++i) {
             final String title = "New evidence" + (added.size()>1 ? " " + (i+1) + " of " + added.size() : "")
                     + ": " + added.get(i);
-            Evidence shown = added.get(i);
-            while(true) {
-                final Confirmed<Evidence> entered = EvidencePanel.showCreateDialog(this,
-                        project.getSchema(), shown, title);
+            final EvidencePanel panel = EvidencePanel.ofNew(project.getSchema(), added.get(i));
+            while(true) { //the same panel again: it knows what was entered
+                final Confirmed<Evidence> entered = EditorFrame.showEditFrame(this, title, panel);
                 if(entered.isEmpty()) {
                     return;
                 }
@@ -593,7 +672,6 @@ public class AhnungFrame extends JFrame {
                     break;
                 } catch(final SQLException ex) {
                     showError("Storing failed", ex);
-                    shown = entered.get();
                 }
             }
         }
@@ -602,52 +680,48 @@ public class AhnungFrame extends JFrame {
 
 
     /**
-     * Connects the database and shows its content, before the frame shows.
+     * Opens or creates the database and shows its content. The one open
+     * before is closed then, it stays if this fails.
      *
+     * @param parent for messages
      * @return whether it's open now, else the user was told why
      */
-    private boolean open(final ConnectionSettings settings) {
-        final String failed = "Opening " + settings.getUrl() + " failed";
-        final AhnungDatabase database;
-        final List<String> warnings;
+    boolean open(final Component parent, final DatabaseFiles files, final boolean create) {
+        AhnungDatabase database = null;
         try {
-            database = AhnungDatabase.connect(settings);
-        } catch(final SQLException | RuntimeException ex) {
-            showError(failed, ex);
-            return false;
-        }
-        try {
-            warnings = project.open(database);
-        } catch(final SQLException | RuntimeException ex) {
-            try {
-                database.close();
-            } catch(final SQLException closeEx) {
-                ex.addSuppressed(closeEx);
+            database = create ? AhnungDatabase.create(files) : AhnungDatabase.open(files);
+            showWarnings(parent, project.open(database));
+            return true;
+        } catch(final IOException | SQLException | RuntimeException ex) {
+            if(database!=null && project.getDatabase()==database) {
+                showError(parent, "Closing the database open before failed", ex);
+                return true;
             }
-            showError(failed, ex);
+            if(database != null) {
+                try {
+                    database.close();
+                } catch(final SQLException closeEx) {
+                    ex.addSuppressed(closeEx);
+                }
+            }
+            showError(parent, "“" + files.getName() + "” can't be " + (create ? "created" : "opened"), ex);
             return false;
         }
-        showWarnings(warnings);
-        return true;
     }
 
     /**
-     * Asks for a database with the wizard until one opens, before the frame
-     * shows.
+     * Opens a database without asking for it.
      *
-     * @return whether one was opened, false if cancelled
+     * @param path of its folder or one of its files
      */
-    private boolean chooseDatabase() {
-        while(true) {
-            //a window of its own, in the task bar
-            final Confirmed<ConnectionSettings> settings = DatabaseWizard.showDialog(null);
-            if(settings.isEmpty()) {
-                return false;
-            }
-            if(open(settings.get())) {
-                return true;
-            }
+    private boolean open(final String path) {
+        final DatabaseFiles files = DatabaseFiles.find(new File(path));
+        if(files == null) {
+            JOptionPane.showMessageDialog(this, "“" + path + "” isn't a database.",
+                    "Ahnung", JOptionPane.ERROR_MESSAGE);
+            return false;
         }
+        return open(this, files, false);
     }
 
 
@@ -661,24 +735,43 @@ public class AhnungFrame extends JFrame {
         cbEvidenceFilter = new javax.swing.JComboBox<>();
         spEvidenceList = new javax.swing.JScrollPane();
         lEvidenceList = new javax.swing.JList<>();
+        pEvidenceListBelow = new javax.swing.JPanel();
         pEvidenceListControls = new javax.swing.JPanel();
         btEvidenceListAdd = new javax.swing.JButton();
-        btEvidenceListUp = new javax.swing.JButton();
         btEvidenceListEdit = new javax.swing.JButton();
-        btEvidenceListView = new javax.swing.JButton();
-        btEvidenceListDown = new javax.swing.JButton();
         btEvidenceListRemove = new javax.swing.JButton();
+        lEvidenceListGap = new javax.swing.JLabel();
+        btEvidenceListUp = new javax.swing.JButton();
+        btEvidenceListDown = new javax.swing.JButton();
         pGraph = new ahnung.graph.GraphPanel();
         mbMenuBar = new javax.swing.JMenuBar();
         mFile = new javax.swing.JMenu();
+        miNew = new javax.swing.JMenuItem();
+        miOpen = new javax.swing.JMenuItem();
+        sAdd = new javax.swing.JPopupMenu.Separator();
+        miAdd = new javax.swing.JMenuItem();
         miMatricula = new javax.swing.JMenuItem();
-        mAhnung = new javax.swing.JMenu();
+        sReport = new javax.swing.JPopupMenu.Separator();
+        miReport = new javax.swing.JMenuItem();
+        sLook = new javax.swing.JPopupMenu.Separator();
+        mLook = new javax.swing.JMenu();
+        sExit = new javax.swing.JPopupMenu.Separator();
+        miExit = new javax.swing.JMenuItem();
+        mEdit = new javax.swing.JMenu();
         miSchema = new javax.swing.JMenuItem();
-        miDecisions = new javax.swing.JMenuItem();
+        sMerge = new javax.swing.JPopupMenu.Separator();
+        miMerge = new javax.swing.JMenuItem();
+        miSeparate = new javax.swing.JMenuItem();
+        sFind = new javax.swing.JPopupMenu.Separator();
+        miFind = new javax.swing.JMenuItem();
         mReview = new javax.swing.JMenu();
         miConflicts = new javax.swing.JCheckBoxMenuItem();
+        miMatches = new javax.swing.JCheckBoxMenuItem();
+        sDecisions = new javax.swing.JPopupMenu.Separator();
+        miDecisions = new javax.swing.JMenuItem();
         mHelp = new javax.swing.JMenu();
         miHelp = new javax.swing.JMenuItem();
+        miAbout = new javax.swing.JMenuItem();
 
         setDefaultCloseOperation(javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE);
         addWindowListener(new java.awt.event.WindowAdapter() {
@@ -687,7 +780,7 @@ public class AhnungFrame extends JFrame {
             }
         });
 
-        pEvidenceList.setLayout(new java.awt.BorderLayout());
+        pEvidenceList.setLayout(new java.awt.BorderLayout(0, 4));
 
         cbEvidenceFilter.setModel(evidenceFilters);
         cbEvidenceFilter.setToolTipText("Which evidence to show");
@@ -698,10 +791,13 @@ public class AhnungFrame extends JFrame {
 
         pEvidenceList.add(spEvidenceList, java.awt.BorderLayout.CENTER);
 
-        pEvidenceListControls.setLayout(new java.awt.GridLayout(0, 1));
+        pEvidenceListBelow.setLayout(new java.awt.BorderLayout());
+
+        pEvidenceListControls.setLayout(new java.awt.GridLayout(1, 0, 2, 0));
 
         btEvidenceListAdd.setText("＋");
-        btEvidenceListAdd.setToolTipText("Add");
+        btEvidenceListAdd.setToolTipText("Add images");
+        btEvidenceListAdd.setMargin(new java.awt.Insets(1, 6, 1, 6));
         btEvidenceListAdd.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
                 onEvidenceListAdd(evt);
@@ -709,17 +805,9 @@ public class AhnungFrame extends JFrame {
         });
         pEvidenceListControls.add(btEvidenceListAdd);
 
-        btEvidenceListUp.setText("˄");
-        btEvidenceListUp.setToolTipText("Up");
-        btEvidenceListUp.addActionListener(new java.awt.event.ActionListener() {
-            public void actionPerformed(java.awt.event.ActionEvent evt) {
-                onEvidenceListUp(evt);
-            }
-        });
-        pEvidenceListControls.add(btEvidenceListUp);
-
         btEvidenceListEdit.setText("✎");
-        btEvidenceListEdit.setToolTipText("Edit");
+        btEvidenceListEdit.setToolTipText("Edit (Enter)");
+        btEvidenceListEdit.setMargin(new java.awt.Insets(1, 6, 1, 6));
         btEvidenceListEdit.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
                 onEvidenceListEdit(evt);
@@ -727,17 +815,30 @@ public class AhnungFrame extends JFrame {
         });
         pEvidenceListControls.add(btEvidenceListEdit);
 
-        btEvidenceListView.setText("👁");
-        btEvidenceListView.setToolTipText("View");
-        btEvidenceListView.addActionListener(new java.awt.event.ActionListener() {
+        btEvidenceListRemove.setText("－");
+        btEvidenceListRemove.setToolTipText("Remove (Delete)");
+        btEvidenceListRemove.setMargin(new java.awt.Insets(1, 6, 1, 6));
+        btEvidenceListRemove.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                onEvidenceListView(evt);
+                onEvidenceListRemove(evt);
             }
         });
-        pEvidenceListControls.add(btEvidenceListView);
+        pEvidenceListControls.add(btEvidenceListRemove);
+        pEvidenceListControls.add(lEvidenceListGap);
+
+        btEvidenceListUp.setText("˄");
+        btEvidenceListUp.setToolTipText("Up");
+        btEvidenceListUp.setMargin(new java.awt.Insets(1, 6, 1, 6));
+        btEvidenceListUp.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onEvidenceListUp(evt);
+            }
+        });
+        pEvidenceListControls.add(btEvidenceListUp);
 
         btEvidenceListDown.setText("˅");
         btEvidenceListDown.setToolTipText("Down");
+        btEvidenceListDown.setMargin(new java.awt.Insets(1, 6, 1, 6));
         btEvidenceListDown.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
                 onEvidenceListDown(evt);
@@ -745,16 +846,9 @@ public class AhnungFrame extends JFrame {
         });
         pEvidenceListControls.add(btEvidenceListDown);
 
-        btEvidenceListRemove.setText("－");
-        btEvidenceListRemove.setToolTipText("Remove");
-        btEvidenceListRemove.addActionListener(new java.awt.event.ActionListener() {
-            public void actionPerformed(java.awt.event.ActionEvent evt) {
-                onEvidenceListRemove(evt);
-            }
-        });
-        pEvidenceListControls.add(btEvidenceListRemove);
+        pEvidenceListBelow.add(pEvidenceListControls, java.awt.BorderLayout.WEST);
 
-        pEvidenceList.add(pEvidenceListControls, java.awt.BorderLayout.EAST);
+        pEvidenceList.add(pEvidenceListBelow, java.awt.BorderLayout.SOUTH);
 
         pMain.setLeftComponent(pEvidenceList);
         pMain.setRightComponent(pGraph);
@@ -762,6 +856,34 @@ public class AhnungFrame extends JFrame {
         getContentPane().add(pMain, java.awt.BorderLayout.CENTER);
 
         mFile.setText("File");
+
+        miNew.setText("New database…");
+        miNew.setToolTipText("Creates a database and goes on with it");
+        miNew.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onNew(evt);
+            }
+        });
+        mFile.add(miNew);
+
+        miOpen.setText("Open database…");
+        miOpen.setToolTipText("Closes this database and goes on with another one");
+        miOpen.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onOpen(evt);
+            }
+        });
+        mFile.add(miOpen);
+        mFile.add(sAdd);
+
+        miAdd.setText("Add images…");
+        miAdd.setToolTipText("Adds images from this computer as new evidence");
+        miAdd.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onEvidenceListAdd(evt);
+            }
+        });
+        mFile.add(miAdd);
 
         miMatricula.setText("Add from Matricula Online…");
         miMatricula.setToolTipText("Downloads the scan shown on a Matricula Online page as new evidence");
@@ -771,28 +893,73 @@ public class AhnungFrame extends JFrame {
             }
         });
         mFile.add(miMatricula);
+        mFile.add(sReport);
+
+        miReport.setText("Export report…");
+        miReport.setToolTipText("Writes everything in this database to a folder, to read in any browser");
+        miReport.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onReport(evt);
+            }
+        });
+        mFile.add(miReport);
+        mFile.add(sLook);
+
+        mLook.setText("Look and feel");
+        mFile.add(mLook);
+        mFile.add(sExit);
+
+        miExit.setText("Exit");
+        miExit.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onExit(evt);
+            }
+        });
+        mFile.add(miExit);
 
         mbMenuBar.add(mFile);
 
-        mAhnung.setText("Ahnung");
+        mEdit.setText("Edit");
 
         miSchema.setText("Edit schema…");
+        miSchema.setToolTipText("Types of evidence and objects, and their attributes");
         miSchema.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
                 onSchema(evt);
             }
         });
-        mAhnung.add(miSchema);
+        mEdit.add(miSchema);
+        mEdit.add(sMerge);
 
-        miDecisions.setText("Manual decisions…");
-        miDecisions.addActionListener(new java.awt.event.ActionListener() {
+        miMerge.setText("Merge selected…");
+        miMerge.setToolTipText("The selected entities are the same, even if their evidence conflicts");
+        miMerge.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent evt) {
-                onDecisions(evt);
+                onMerge(evt);
             }
         });
-        mAhnung.add(miDecisions);
+        mEdit.add(miMerge);
 
-        mbMenuBar.add(mAhnung);
+        miSeparate.setText("Separate…");
+        miSeparate.setToolTipText("Some objects merged into the selected entity are something else");
+        miSeparate.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onSeparate(evt);
+            }
+        });
+        mEdit.add(miSeparate);
+        mEdit.add(sFind);
+
+        miFind.setText("Find");
+        miFind.setToolTipText("Goes to the search field");
+        miFind.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onFind(evt);
+            }
+        });
+        mEdit.add(miFind);
+
+        mbMenuBar.add(mEdit);
 
         mReview.setText("Review");
 
@@ -803,6 +970,23 @@ public class AhnungFrame extends JFrame {
             }
         });
         mReview.add(miConflicts);
+
+        miMatches.setText("Possible matches");
+        miMatches.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onMatches(evt);
+            }
+        });
+        mReview.add(miMatches);
+        mReview.add(sDecisions);
+
+        miDecisions.setText("Manual decisions…");
+        miDecisions.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onDecisions(evt);
+            }
+        });
+        mReview.add(miDecisions);
 
         mbMenuBar.add(mReview);
 
@@ -815,6 +999,14 @@ public class AhnungFrame extends JFrame {
             }
         });
         mHelp.add(miHelp);
+
+        miAbout.setText("About");
+        miAbout.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onAbout(evt);
+            }
+        });
+        mHelp.add(miAbout);
 
         mbMenuBar.add(mHelp);
 
@@ -833,9 +1025,21 @@ public class AhnungFrame extends JFrame {
         addEvidence(added);
     }//GEN-LAST:event_onEvidenceListAdd
 
+    private void onNew(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onNew
+        DatabaseDialog.create(this, this::open);
+    }//GEN-LAST:event_onNew
+
+    private void onOpen(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onOpen
+        DatabaseDialog.open(this, this::open);
+    }//GEN-LAST:event_onOpen
+
     private void onHelp(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onHelp
         Help.show(this, Help.Topic.CONTENTS);
     }//GEN-LAST:event_onHelp
+
+    private void onAbout(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onAbout
+        About.show(this);
+    }//GEN-LAST:event_onAbout
 
     private void onEvidenceListUp(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onEvidenceListUp
         moveEvidence(true);
@@ -848,12 +1052,6 @@ public class AhnungFrame extends JFrame {
             }
         }
     }//GEN-LAST:event_onEvidenceListEdit
-
-    private void onEvidenceListView(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onEvidenceListView
-        for(final Evidence evidence : lEvidenceList.getSelectedValuesList()) {
-            EvidencePanel.showViewDialog(this, project.getSchema(), evidence);
-        }
-    }//GEN-LAST:event_onEvidenceListView
 
     private void onEvidenceListDown(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onEvidenceListDown
         moveEvidence(false);
@@ -868,13 +1066,11 @@ public class AhnungFrame extends JFrame {
         for(final int i : indices) {
             described |= !project.getEvidence().get(i).getSnippet().isEmpty();
         }
-        if(JOptionPane.showConfirmDialog(this,
+        if(!Question.confirm(this, "Remove evidence",
                 "Remove " + (indices.length==1 ? project.getEvidence().get(indices[0]).toString()
                                                : indices.length + " evidence")
                 + (described ? " with the knowledge deduced from it" : "")
-                + " from the database? This can't be undone.",
-                "Remove evidence", JOptionPane.YES_NO_OPTION,
-                JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) {
+                + " from the database? This can't be undone.", "Remove")) {
             return;
         }
         try {
@@ -963,15 +1159,35 @@ public class AhnungFrame extends JFrame {
         return null;
     }
 
+    private void onReport(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onReport
+        ReportDialog.showDialog(this, project);
+    }//GEN-LAST:event_onReport
+
     private void onWindowClosing(java.awt.event.WindowEvent evt) {//GEN-FIRST:event_onWindowClosing
+        exit();
+    }//GEN-LAST:event_onWindowClosing
+
+    private void onExit(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onExit
+        exit();
+    }//GEN-LAST:event_onExit
+
+    private void exit() {
+        if(ModalFrame.isBlocked(this)) {
+            return; //by the task bar while evidence is edited
+        }
+        close();
+        dispose();
+        System.exit(0);
+    }
+
+    /** Closes the database, which shuts it down. */
+    void close() {
         try {
-            project.close(); //shuts an in-process database down
+            project.close();
         } catch(final SQLException ex) {
             showError("Closing the database failed", ex);
         }
-        dispose();
-        System.exit(0);
-    }//GEN-LAST:event_onWindowClosing
+    }
 
 
 
@@ -1017,16 +1233,31 @@ public class AhnungFrame extends JFrame {
                 continue;
             }
             final List<String> incomplete = SchemaMigration.incomplete(change.getSchema(), project.getEvidence());
-            if(!incomplete.isEmpty() && JOptionPane.showConfirmDialog(this,
-                    textList("This evidence misses attributes that are required now. Show it?",
-                            incomplete),
-                    "Missing attributes", JOptionPane.YES_NO_OPTION,
-                    JOptionPane.INFORMATION_MESSAGE) == JOptionPane.YES_OPTION) {
-                setEvidenceFilter(EvidenceFilter.incomplete(project::getSchema));
+            if(!incomplete.isEmpty()) {
+                final Object[] options = {"Show in the list", "Close"};
+                if(JOptionPane.showOptionDialog(this,
+                        textList("This evidence misses attributes that are required now:", incomplete),
+                        "Missing attributes", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
+                        null, options, options[0]) == 0) {
+                    setEvidenceFilter(EvidenceFilter.incomplete(project::getSchema));
+                }
             }
             return;
         }
     }//GEN-LAST:event_onSchema
+
+    private void onMerge(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onMerge
+        pGraph.mergeSelected();
+    }//GEN-LAST:event_onMerge
+
+    private void onSeparate(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onSeparate
+        pGraph.separateSelected();
+    }//GEN-LAST:event_onSeparate
+
+    private void onFind(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onFind
+        tfSearch.requestFocusInWindow();
+        tfSearch.selectAll();
+    }//GEN-LAST:event_onFind
 
     private void onDecisions(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onDecisions
         final Confirmed<List<Decision>> decisions = DecisionsPanel.showEditDialog(this, project);
@@ -1043,30 +1274,23 @@ public class AhnungFrame extends JFrame {
         pGraph.setConflictsShown(miConflicts.isSelected());
     }//GEN-LAST:event_onConflicts
 
+    private void onMatches(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onMatches
+        pGraph.setPossibleMatchesShown(miMatches.isSelected());
+    }//GEN-LAST:event_onMatches
+
 
 
 
     /**
-     * @param args optionally a JDBC URL to open, user name and password,
-     *        else the database wizard asks
+     * @param args optionally the database to open, its folder or a file in
+     *        it; else the start dialog asks
      */
     public static void main(final String[] args) {
-        try { //Nimbus if there, else the default look and feel
-            for(final UIManager.LookAndFeelInfo info : UIManager.getInstalledLookAndFeels()) {
-                if("Nimbus".equals(info.getName())) {
-                    UIManager.setLookAndFeel(info.getClassName());
-                    break;
-                }
-            }
-        } catch(final ReflectiveOperationException | UnsupportedLookAndFeelException ex) {
-            LOGGER.log(Level.WARNING, "Nimbus look and feel failed", ex);
-        }
+        LookAndFeels.install(Settings.getLookAndFeel());
 
         SwingUtilities.invokeLater(() -> {
             final AhnungFrame frame = new AhnungFrame();
-            final boolean opened = args.length>0 && frame.open(new ConnectionSettings(args[0],
-                    args.length>1 ? args[1] : "SA", args.length>2 ? args[2] : ""))
-                    || frame.chooseDatabase();
+            final boolean opened = args.length>0 && frame.open(args[0]) || DatabaseDialog.show(frame::open);
             if(opened) {
                 frame.setVisible(true);
             } else { //nothing to work on
@@ -1082,23 +1306,42 @@ public class AhnungFrame extends JFrame {
     private javax.swing.JButton btEvidenceListEdit;
     private javax.swing.JButton btEvidenceListRemove;
     private javax.swing.JButton btEvidenceListUp;
-    private javax.swing.JButton btEvidenceListView;
     private javax.swing.JComboBox<EvidenceFilter> cbEvidenceFilter;
     private javax.swing.JList<Evidence> lEvidenceList;
-    private javax.swing.JMenu mAhnung;
+    private javax.swing.JLabel lEvidenceListGap;
+    private javax.swing.JMenu mEdit;
     private javax.swing.JMenu mFile;
     private javax.swing.JMenu mHelp;
+    private javax.swing.JMenu mLook;
     private javax.swing.JMenu mReview;
     private javax.swing.JMenuBar mbMenuBar;
+    private javax.swing.JMenuItem miAbout;
+    private javax.swing.JMenuItem miAdd;
     private javax.swing.JCheckBoxMenuItem miConflicts;
     private javax.swing.JMenuItem miDecisions;
+    private javax.swing.JMenuItem miExit;
+    private javax.swing.JMenuItem miFind;
     private javax.swing.JMenuItem miHelp;
+    private javax.swing.JCheckBoxMenuItem miMatches;
     private javax.swing.JMenuItem miMatricula;
+    private javax.swing.JMenuItem miMerge;
+    private javax.swing.JMenuItem miNew;
+    private javax.swing.JMenuItem miOpen;
+    private javax.swing.JMenuItem miReport;
     private javax.swing.JMenuItem miSchema;
+    private javax.swing.JMenuItem miSeparate;
     private javax.swing.JPanel pEvidenceList;
+    private javax.swing.JPanel pEvidenceListBelow;
     private javax.swing.JPanel pEvidenceListControls;
     private ahnung.graph.GraphPanel pGraph;
     private javax.swing.JSplitPane pMain;
+    private javax.swing.JPopupMenu.Separator sAdd;
+    private javax.swing.JPopupMenu.Separator sDecisions;
+    private javax.swing.JPopupMenu.Separator sExit;
+    private javax.swing.JPopupMenu.Separator sFind;
+    private javax.swing.JPopupMenu.Separator sLook;
+    private javax.swing.JPopupMenu.Separator sMerge;
+    private javax.swing.JPopupMenu.Separator sReport;
     private javax.swing.JScrollPane spEvidenceList;
     // End of variables declaration//GEN-END:variables
 }

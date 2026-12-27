@@ -9,6 +9,8 @@ import java.util.Objects;
  * they are the same (merged even if their values conflict) or distinct
  * (never merged automatically).
  *
+ * It may have a note of the user, e.g. why.
+ *
  * Immutable and symmetric: (a, b) equals (b, a).
  */
 public final class Decision {
@@ -41,14 +43,22 @@ public final class Decision {
 
     private final Kind kind;
     private final InstanceKey first, second;
+    private final String note;
 
 
+
+    /** Without a note. */
+    public Decision(final Kind kind, final InstanceKey a, final InstanceKey b)
+            throws NullPointerException, IllegalArgumentException {
+        this(kind, a, b, null);
+    }
 
     /**
-     * @throws NullPointerException if an argument is null
+     * @param note any text of the user, null if none
+     * @throws NullPointerException if another argument is null
      * @throws IllegalArgumentException if both keys are equal
      */
-    public Decision(final Kind kind, final InstanceKey a, final InstanceKey b)
+    public Decision(final Kind kind, final InstanceKey a, final InstanceKey b, final String note)
             throws NullPointerException, IllegalArgumentException {
         this.kind = Objects.requireNonNull(kind);
         if(Objects.requireNonNull(a).equals(Objects.requireNonNull(b))) {
@@ -57,6 +67,7 @@ public final class Decision {
         final boolean ordered = a.compareTo(b) < 0;
         this.first = ordered ? a : b;
         this.second = ordered ? b : a;
+        this.note = note;
     }
 
 
@@ -73,6 +84,16 @@ public final class Decision {
         return second;
     }
 
+    /** @return any text of the user, null if none */
+    public String getNote() {
+        return note;
+    }
+
+    /** @param note nullable */
+    public Decision withNote(final String note) {
+        return new Decision(kind, first, second, note);
+    }
+
     /**
      * @return whether this decision is about the same pair as the other one,
      *         whatever its kind
@@ -85,7 +106,7 @@ public final class Decision {
 
     @Override
     public int hashCode() {
-        return Objects.hash(kind, first, second);
+        return Objects.hash(kind, first, second, note);
     }
 
     @Override
@@ -97,11 +118,11 @@ public final class Decision {
             return false;
         }
         final Decision other = (Decision)obj;
-        return kind==other.kind && isAboutSamePair(other);
+        return kind==other.kind && isAboutSamePair(other) && Objects.equals(note, other.note);
     }
 
     @Override
     public String toString() {
-        return kind.getKeyword() + "(" + first + ", " + second + ")";
+        return kind.getKeyword() + "(" + first + ", " + second + ")" + (note!=null ? " \"" + note + "\"" : "");
     }
 }

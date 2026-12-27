@@ -1,8 +1,8 @@
 package ahnung.graph;
 
 import ahnung.evidence.Evidence;
-import ahnung.schema.Schema;
-import ahnung.schema.Type;
+import ahnung.evidence.NoteIcon;
+import ahnung.schema.TypeColors;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
@@ -21,12 +21,14 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
+import java.awt.font.FontRenderContext;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -42,6 +44,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.ToolTipManager;
 import static ahnung.evidence.Describer.escape;
+import static ahnung.evidence.Describer.noteHtml;
 
 
 
@@ -54,11 +57,14 @@ final class GraphCanvas extends JComponent {
 
     interface Callback {
         void selectionChanged();
-        /** Right click at x, y: none by default. */
-        default void popup(final int x, final int y) { }
+        /** Right click at x, y on the entity, null on the background. */
+        void popup(Entity entity, int x, int y);
         /** Double click on the entity, at x, y. */
         void activated(Entity entity, int x, int y);
     }
+
+    /** of the sheet saying there is a note */
+    private static final int NOTE_SIZE = 10;
 
     static final class Node {
         final Entity entity;
@@ -108,6 +114,10 @@ final class GraphCanvas extends JComponent {
     private static final Color CONFLICT = new Color(190, 0, 0);
     private static final Color TEXT = new Color(50, 50, 50);
     private static final Color MUTED = new Color(110, 110, 110);
+    /** the same on a dark header */
+    private static final Color MUTED_ON_DARK = new Color(220, 220, 220);
+    /** less can hardly be read, see {@link TypeColors#contrast} */
+    private static final double MIN_CONTRAST = 3;
 
     private final Callback callback;
     private final GraphLayout layout = new GraphLayout();
@@ -143,7 +153,7 @@ final class GraphCanvas extends JComponent {
 
     GraphCanvas(final Callback callback) {
         this.callback = callback;
-        setFont(javax.swing.UIManager.getFont("Label.font"));
+        setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12)); //of any look and feel: the boxes keep their size
         setOpaque(true);
         setBackground(BACKGROUND);
         setFocusable(true);
@@ -196,28 +206,16 @@ final class GraphCanvas extends JComponent {
 
 
 
-    /**
-     * @return a header colour for each object type of the schema, the
-     *         other types get one by {@link #typeColor}
-     */
-    static Map<String, Color> typeColors(final Schema schema) {
-        final Map<String, Color> colors = new HashMap<>();
-        final List<Type> types = schema.getObjectTypes();
-        for(int i=0; i<types.size(); ++i) {
-            colors.put(types.get(i).getName(), Color.getHSBColor(
-                    (float)((0.58 + i * 0.618034) % 1.0), 0.28f, 0.97f));
-        }
-        return colors;
-    }
-
     /** @return the type's colour, by its name if the schema hasn't got it */
     private Color typeColor(final String type) {
         final Color color = typeColors.get(type);
-        if(color != null) {
-            return color;
-        }
-        final float hue = (type.hashCode() & 0xFFFF) / 65536f;
-        return Color.getHSBColor(hue, 0.18f, 0.93f);
+        return color!=null ? color : TypeColors.ofUnknown(type);
+    }
+
+    /** Changes only the headers' colours, see {@link #setGraph}: no box moves. */
+    void setTypeColors(final Map<String, Color> typeColors) {
+        this.typeColors = typeColors;
+        repaint();
     }
 
     /** @param shown whether boxes show how many evidence they merge */
@@ -250,6 +248,16 @@ final class GraphCanvas extends JComponent {
         return s.length()<=MAX_VALUE_LENGTH ? s : s.substring(0, MAX_VALUE_LENGTH-1) + "…";
     }
 
+    /**
+     * As it's drawn: exact widths are in proportion to the zoom, while those
+     * of FontMetrics are rounded, and on a scaled screen differ from it.
+     */
+    private static final FontRenderContext EXACT = new FontRenderContext(null, true, true);
+
+    private static int width(final String text, final Font font) {
+        return (int)Math.ceil(font.getStringBounds(text, EXACT).getWidth());
+    }
+
     private void measure(final Node node) {
         final Entity entity = node.entity;
         final List<String> attributes = entity.getAttributes();
@@ -261,17 +269,17 @@ final class GraphCanvas extends JComponent {
                     joiner.add(shorten(value.toString()));
                 }
                 node.lines.add(attributes.get(f) + ": " + joiner);
-                node.conflicts.add(values.size() > 1);
+                node.conflicts.add(entity.hasConflictingValues(f));
             }
         }
         node.badge = badgesShown ? "×" + entity.getEvidence().size() : "";
 
         final FontMetrics title = getFontMetrics(titleFont());
         final FontMetrics value = getFontMetrics(valueFont());
-        int width = title.stringWidth(entity.getType())
-                + value.stringWidth(node.badge) + 24;
+        int width = width(entity.getType(), titleFont())
+                + width(node.badge, valueFont()) + 24 + (entity.hasNote() ? NOTE_SIZE + 4 : 0);
         for(final String line : node.lines) {
-            width = Math.max(width, value.stringWidth(line) + 14);
+            width = Math.max(width, width(line, valueFont()) + 14);
         }
         node.width = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, width));
         node.height = title.getHeight() + 8
@@ -284,8 +292,13 @@ final class GraphCanvas extends JComponent {
      * Shows a new graph, keeping positions: an entity takes the average
      * position of its members' previous entities, new ones are put next to
      * their neighbours.
+     *
+     * @param typeColors the headers' colours, see {@link TypeColors#of}; other
+     *        types get one by their name
+     * @param hiddenTypes the types whose entities aren't shown, the others are
+     *        arranged closer together then
      */
-    void setGraph(final KnowledgeGraph graph, final Map<String, Color> typeColors) {
+    void setGraph(final KnowledgeGraph graph, final Map<String, Color> typeColors, final Set<String> hiddenTypes) {
         this.typeColors = typeColors;
         final Map<InstanceKey, double[]> previous = new HashMap<>();
         final Set<InstanceKey> selectedKeys = new HashSet<>();
@@ -305,6 +318,9 @@ final class GraphCanvas extends JComponent {
         selection.clear();
         final List<Node> unplaced = new ArrayList<>();
         for(final Entity entity : graph.getEntities()) {
+            if(hiddenTypes.contains(entity.getType())) {
+                continue;
+            }
             final Node node = new Node(entity);
             double sx = 0, sy = 0;
             int count = 0;
@@ -334,6 +350,8 @@ final class GraphCanvas extends JComponent {
             }
         }
 
+        layout.setDense(nodes.size() < graph.getEntities().size());
+
         for(final Node node : nodes) {
             final List<String> attributes = node.entity.getAttributes();
             final Map<Node, StringJoiner> labels = new LinkedHashMap<>();
@@ -342,6 +360,9 @@ final class GraphCanvas extends JComponent {
                 final List<Entity> targets = node.entity.getReferences(f);
                 for(final Entity target : targets) {
                     final Node to = nodeByEntity.get(target);
+                    if(to == null) {
+                        continue; //hidden
+                    }
                     labels.computeIfAbsent(to, k -> new StringJoiner(", ")).add(attributes.get(f));
                     if(targets.size() > 1) {
                         conflicting.add(to);
@@ -571,11 +592,22 @@ final class GraphCanvas extends JComponent {
         }
     }
 
+    /** Shows nothing and forgets where everything was. */
+    void clear() {
+        setGraph(KnowledgeGraph.EMPTY, typeColors, Collections.<String>emptySet());
+        autoFit = true;
+    }
+
     /** Unpins everything and lays it out from scratch. */
     void relayout() {
         for(final Node node : nodes) {
             node.pinned = false;
         }
+        arrange();
+    }
+
+    /** Lays everything out anew but what's pinned. */
+    void arrange() {
         autoFit = true;
         startLayout(400, 80);
     }
@@ -587,6 +619,10 @@ final class GraphCanvas extends JComponent {
 
     /** Zooms and pans so everything is in view, without repainting. */
     private void fitView() {
+        fitView(nodes);
+    }
+
+    private void fitView(final Collection<Node> nodes) {
         if(nodes.isEmpty() || getWidth()<=0 || getHeight()<=0) {
             return;
         }
@@ -645,6 +681,27 @@ final class GraphCanvas extends JComponent {
     }
 
 
+
+    /** Selects the entities and moves them into view, all of them if possible. */
+    void reveal(final Collection<Entity> entities) {
+        final List<Node> found = new ArrayList<>();
+        for(final Entity entity : entities) {
+            final Node node = nodeByEntity.get(entity);
+            if(node != null) {
+                found.add(node);
+            }
+        }
+        if(found.isEmpty()) {
+            return;
+        }
+        selection.clear();
+        selection.addAll(found);
+        autoFit = false;
+        revealed = null;
+        fitView(found);
+        repaint();
+        callback.selectionChanged();
+    }
 
     /** Selects the entity alone, null for none, without telling the callback. */
     void setSelected(final Entity entity) {
@@ -789,7 +846,7 @@ final class GraphCanvas extends JComponent {
             callback.selectionChanged();
             repaint();
         }
-        callback.popup(e.getX(), e.getY());
+        callback.popup(node!=null ? node.entity : null, e.getX(), e.getY());
     }
 
 
@@ -812,6 +869,13 @@ final class GraphCanvas extends JComponent {
                 break;
             }
             html.append("<br>• ").append(escape(ev.toString()));
+        }
+        int notes = 0;
+        for(final Member member : node.entity.getMembers()) {
+            final String note = member.getInstance().getNote();
+            if(note!=null && ++notes <= 5) {
+                html.append("<br><i>").append(noteHtml(note)).append("</i>");
+            }
         }
         if(node.pinned) {
             html.append("<br><i>pinned, Re-layout frees it</i>");
@@ -872,6 +936,7 @@ final class GraphCanvas extends JComponent {
             g.fillRect(0, 0, getWidth(), getHeight());
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON);
             g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
             base = g.getTransform();
 
@@ -981,12 +1046,12 @@ final class GraphCanvas extends JComponent {
     }
 
     /**
-     * @return the font at the zoom, its size rounded to half pixels: each
-     *         new size renders all glyphs anew, while the view fits a moving
-     *         layout the zoom changes every frame
+     * @return the font at the zoom, its size rounded down to half pixels, so
+     *         text still fits its box: each new size renders all glyphs anew,
+     *         while the view fits a moving layout the zoom changes every frame
      */
     private Font zoomed(final Font font) {
-        return font.deriveFont(Math.round(font.getSize2D() * scale * 2) / 2f);
+        return font.deriveFont((float)Math.floor(font.getSize2D() * scale * 2) / 2);
     }
 
     /**
@@ -1032,10 +1097,25 @@ final class GraphCanvas extends JComponent {
         if(paint.text) {
             final FontMetrics zoomedTitle = getFontMetrics(paint.title);
             final double titleY = y + 3 + paint.titleMetrics.getAscent();
-            g.setColor(node.entity.hasConflict() ? CONFLICT : Color.BLACK);
+            final Color background = typeColor(node.entity.getType());
+            final boolean dark = TypeColors.isDark(background);
+            final Color plain = dark ? Color.WHITE : Color.BLACK;
+            if(node.entity.hasConflict() && TypeColors.contrast(CONFLICT, background) < MIN_CONTRAST) {
+                g.setColor(Color.WHITE); //a label: red alone can't be read
+                g.fill(new RoundRectangle2D.Double(x + 4, y + 2,
+                        paint.titleMetrics.stringWidth(node.entity.getType()) + 6, header - 4, 6, 6));
+            }
+            g.setColor(node.entity.hasConflict() ? CONFLICT : plain);
             drawText(g, node.entity.getType(), paint.title, zoomedTitle, x + 7, titleY, false);
-            g.setColor(MUTED);
+            final Color muted = dark ? MUTED_ON_DARK : MUTED;
+            g.setColor(TypeColors.contrast(muted, background) < MIN_CONTRAST ? plain : muted);
             drawText(g, node.badge, paint.value, paint.zoomedValueMetrics, x + node.width - 7, titleY, true);
+
+            if(node.entity.hasNote()) {
+                NoteIcon.paint(g, x + node.width - 11 - NOTE_SIZE
+                        - (node.badge.isEmpty() ? 0 : paint.valueMetrics.stringWidth(node.badge) + 1),
+                        titleY - NOTE_SIZE + 1, NOTE_SIZE);
+            }
 
             final double available = (node.width - 12) * scale;
             double ly = y + header + 3 + paint.valueMetrics.getAscent();
@@ -1043,7 +1123,7 @@ final class GraphCanvas extends JComponent {
                 g.setColor(node.conflicts.get(i) ? CONFLICT : TEXT);
                 final String line = node.lines.get(i);
                 String shown = line;
-                while(shown.length()>1 && paint.zoomedValueMetrics.stringWidth(shown) > available) {
+                while(shown.length()>1 && paint.value.getStringBounds(shown, EXACT).getWidth() > available) {
                     shown = shown.substring(0, shown.length()-2) + "…";
                 }
                 drawText(g, shown, paint.value, paint.zoomedValueMetrics, x + 7, ly, false);

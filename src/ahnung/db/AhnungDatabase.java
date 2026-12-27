@@ -25,6 +25,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -32,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.hsqldb.error.ErrorCode;
 
 
 
@@ -41,19 +43,23 @@ import java.util.Set;
  * <pre>
  * ahnung_schema  evidence and object types as text (one row)
  * evidence          image and name, ordinal = position in the evidence list,
- *                   type_name = its evidence type, null if it has none
+ *                   type_name = its evidence type, null if it has none,
+ *                   note = any text, null if none
  * evidence_value    one row per value of the evidence, its type's and its own:
- *                   exactly one of text_value or date_value
+ *                   exactly one of text_value, number_value or date_value
  * instance          objects of an evidence, id = their #number,
  *                   ordinal = position in the evidence's object list,
- *                   type_name = any type, object types only suggest
+ *                   type_name = any type, object types only suggest,
+ *                   note = any text, null if none
  * instance_value    one row per value, ordinal = its position among the
- *                   object's values: exactly one of text_value, date_value
- *                   or reference (an object id of the same evidence)
+ *                   object's values: exactly one of text_value,
+ *                   number_value, date_value or reference (an object id of
+ *                   the same evidence)
  * instance_ink      the ink stating a value on the evidence's image, if
  *                   marked: x, y of its top left corner, black and white PNG
  * decision          manual merge decision about two objects: 'same' or
- *                   'distinct', at most one per pair, gone with its objects
+ *                   'distinct', at most one per pair, gone with its objects,
+ *                   note = any text, null if none
  * </pre>
  * Every change is written at once, in one transaction per user action.
  * Evidence ids of the model are the database ids as text.
@@ -74,38 +80,44 @@ public final class AhnungDatabase implements AutoCloseable {
           + "    ordinal   INT NOT NULL,\n"
           + "    name      VARCHAR(1024),\n"
           + "    image     BLOB(1G),\n"
-          + "    type_name VARCHAR(256)\n"
+          + "    type_name VARCHAR(256),\n"
+          + "    note      VARCHAR(65536)\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS evidence_value (\n"
-          + "    evidence   INT NOT NULL REFERENCES evidence (id) ON DELETE CASCADE,\n"
-          + "    attribute  VARCHAR(256) NOT NULL,\n"
-          + "    text_value VARCHAR(65536),\n"
-          + "    date_value DATE,\n"
+          + "    evidence     INT NOT NULL REFERENCES evidence (id) ON DELETE CASCADE,\n"
+          + "    attribute    VARCHAR(256) NOT NULL,\n"
+          + "    text_value   VARCHAR(65536),\n"
+          + "    number_value BIGINT,\n"
+          + "    date_value   DATE,\n"
           + "    PRIMARY KEY (evidence, attribute),\n"
-          + "    CHECK (text_value IS NULL AND date_value IS NOT NULL\n"
-          + "        OR text_value IS NOT NULL AND date_value IS NULL)\n"
+          + "    CHECK ((CASE WHEN text_value   IS NULL THEN 0 ELSE 1 END)\n"
+          + "         + (CASE WHEN number_value IS NULL THEN 0 ELSE 1 END)\n"
+          + "         + (CASE WHEN date_value   IS NULL THEN 0 ELSE 1 END) = 1)\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS instance (\n"
           + "    evidence   INT NOT NULL REFERENCES evidence (id) ON DELETE CASCADE,\n"
           + "    id         INT NOT NULL,\n"
           + "    ordinal    INT NOT NULL,\n"
           + "    type_name  VARCHAR(256) NOT NULL,\n"
+          + "    note       VARCHAR(65536),\n"
           + "    PRIMARY KEY (evidence, id)\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS instance_value (\n"
-          + "    evidence   INT NOT NULL,\n"
-          + "    instance   INT NOT NULL,\n"
-          + "    attribute  VARCHAR(256) NOT NULL,\n"
-          + "    ordinal    INT NOT NULL,\n"
-          + "    text_value VARCHAR(65536),\n"
-          + "    date_value DATE,\n"
-          + "    reference  INT,\n"
+          + "    evidence     INT NOT NULL,\n"
+          + "    instance     INT NOT NULL,\n"
+          + "    attribute    VARCHAR(256) NOT NULL,\n"
+          + "    ordinal      INT NOT NULL,\n"
+          + "    text_value   VARCHAR(65536),\n"
+          + "    number_value BIGINT,\n"
+          + "    date_value   DATE,\n"
+          + "    reference    INT,\n"
           + "    PRIMARY KEY (evidence, instance, attribute),\n"
           + "    FOREIGN KEY (evidence, instance) REFERENCES instance (evidence, id) ON DELETE CASCADE,\n"
           + "    FOREIGN KEY (evidence, reference) REFERENCES instance (evidence, id) ON DELETE CASCADE,\n"
-          + "    CHECK ((CASE WHEN text_value IS NULL THEN 0 ELSE 1 END)\n"
-          + "         + (CASE WHEN date_value IS NULL THEN 0 ELSE 1 END)\n"
-          + "         + (CASE WHEN reference  IS NULL THEN 0 ELSE 1 END) = 1)\n"
+          + "    CHECK ((CASE WHEN text_value   IS NULL THEN 0 ELSE 1 END)\n"
+          + "         + (CASE WHEN number_value IS NULL THEN 0 ELSE 1 END)\n"
+          + "         + (CASE WHEN date_value   IS NULL THEN 0 ELSE 1 END)\n"
+          + "         + (CASE WHEN reference    IS NULL THEN 0 ELSE 1 END) = 1)\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS instance_ink (\n"
           + "    evidence   INT NOT NULL,\n"
@@ -124,6 +136,7 @@ public final class AhnungDatabase implements AutoCloseable {
           + "    first_instance  INT NOT NULL,\n"
           + "    second_evidence INT NOT NULL,\n"
           + "    second_instance INT NOT NULL,\n"
+          + "    note            VARCHAR(65536),\n"
           + "    PRIMARY KEY (first_evidence, first_instance, second_evidence, second_instance),\n"
           + "    FOREIGN KEY (first_evidence, first_instance) REFERENCES instance (evidence, id) ON DELETE CASCADE,\n"
           + "    FOREIGN KEY (second_evidence, second_instance) REFERENCES instance (evidence, id) ON DELETE CASCADE,\n"
@@ -187,7 +200,7 @@ public final class AhnungDatabase implements AutoCloseable {
      * schema.
      *
      * @param connection connection to own: {@link #close()} closes it
-     * @param name for the user, e.g. the URL
+     * @param name for the user
      */
     public AhnungDatabase(final Connection connection, final String name)
             throws NullPointerException, SQLException {
@@ -212,16 +225,49 @@ public final class AhnungDatabase implements AutoCloseable {
     }
 
     /**
-     * Connects as the database wizard says.
+     * Opens an existing database.
      *
-     * @throws SQLException if connecting or creating the tables fails
+     * @throws IOException if it's already open, maybe by another program
      */
-    public static AhnungDatabase connect(final ConnectionSettings settings)
-            throws SQLException {
-        final Connection connection = DriverManager.getConnection(
-                withShutdown(settings.getUrl()), settings.getUsername(), settings.getPassword());
+    public static AhnungDatabase open(final DatabaseFiles files) throws IOException, SQLException {
+        return connect(files, true);
+    }
+
+    /**
+     * Creates a database and the folder for its files.
+     *
+     * @throws IOException if the folder can't be created, e.g. since it exists
+     */
+    public static AhnungDatabase create(final DatabaseFiles files) throws IOException, SQLException {
+        if(!files.getFolder().mkdirs()) {
+            throw new IOException("The folder “" + files.getFolder() + "” can't be created.");
+        }
         try {
-            return new AhnungDatabase(connection, settings.getUrl());
+            return connect(files, false);
+        } catch(final IOException | SQLException | RuntimeException ex) {
+            files.getFolder().delete(); //only if it's empty
+            throw ex;
+        }
+    }
+
+    /** It's shut down with its only connection, else it would stay open until the program ends. */
+    private static AhnungDatabase connect(final DatabaseFiles files, final boolean existing)
+            throws IOException, SQLException {
+        if(files.isUnusable()) {
+            throw new IOException("The path “" + files + "” can't be used, it contains “;” or “${”.");
+        }
+        final Connection connection;
+        try {
+            connection = DriverManager.getConnection("jdbc:hsqldb:file:" + files.getPath()
+                    + ";ifexists=" + existing + ";shutdown=true", "SA", "");
+        } catch(final SQLException ex) {
+            if(ex.getErrorCode() == -ErrorCode.LOCK_FILE_ACQUISITION_FAILURE) {
+                throw new IOException("It's already open, maybe in another window of Ahnung. Close it there first.", ex);
+            }
+            throw ex;
+        }
+        try {
+            return new AhnungDatabase(connection, files.getName());
         } catch(final SQLException | RuntimeException ex) {
             try {
                 connection.close();
@@ -232,32 +278,20 @@ public final class AhnungDatabase implements AutoCloseable {
         }
     }
 
-    /**
-     * In-process databases shut down with their last connection, else they
-     * stay open until the JVM exits.
-     */
-    static String withShutdown(final String url) {
-        if((url.startsWith("jdbc:hsqldb:file:") || url.startsWith("jdbc:hsqldb:mem:"))
-                && !url.contains(";shutdown=")) {
-            return url + ";shutdown=true";
-        }
-        return url;
-    }
 
 
-
-    /** @return for the user, e.g. the URL */
+    /** @return its name for the user */
     public String getName() {
         return name;
     }
 
-    /** Closes the connection, which shuts an in-process database down. */
+    /** Closes the connection, which shuts the database down. */
     @Override
     public void close() throws SQLException {
         connection.close();
     }
 
-    /** Synchronized with {@link #readImage}: images are read in the background. */
+    /** Synchronised with {@link #readImage}: images are read in the background. */
     private synchronized <T> T inTransaction(final SqlWork<T> work) throws SQLException {
         if(!connection.getAutoCommit()) {
             return work.run();
@@ -295,7 +329,7 @@ public final class AhnungDatabase implements AutoCloseable {
 
     private static void requireOne(final int affected, final int evidence) throws SQLException {
         if(affected != 1) {
-            throw new SQLException("Evidence " + evidence + " doesn't exist anymore.");
+            throw new SQLException("Evidence " + evidence + " doesn't exist any more.");
         }
     }
 
@@ -332,13 +366,11 @@ public final class AhnungDatabase implements AutoCloseable {
             final Map<Integer, Map<String, Object>> evidenceValues = new HashMap<>();
             try(final Statement statement = connection.createStatement();
                 final ResultSet result = statement.executeQuery(
-                        "SELECT evidence, attribute, text_value, date_value"
+                        "SELECT evidence, attribute, text_value, number_value, date_value"
                       + " FROM evidence_value ORDER BY evidence, attribute")) {
                 while(result.next()) {
                     evidenceValues.computeIfAbsent(result.getInt(1), e -> new LinkedHashMap<>())
-                                  .put(result.getString(2), result.getString(3)!=null
-                                          ? result.getString(3)
-                                          : result.getObject(4, LocalDate.class));
+                                  .put(result.getString(2), readValue(result, 3));
                 }
             }
 
@@ -346,20 +378,13 @@ public final class AhnungDatabase implements AutoCloseable {
             final Map<Integer, Map<Integer, Map<String, Object>>> values = new HashMap<>();
             try(final Statement statement = connection.createStatement();
                 final ResultSet result = statement.executeQuery(
-                        "SELECT evidence, instance, attribute, text_value, date_value, reference"
+                        "SELECT evidence, instance, attribute, text_value, number_value, date_value, reference"
                       + " FROM instance_value ORDER BY evidence, instance, ordinal, attribute")) {
                 while(result.next()) {
-                    final Object value;
-                    if(result.getString(4) != null) {
-                        value = result.getString(4);
-                    } else if(result.getObject(5) != null) {
-                        value = result.getObject(5, LocalDate.class);
-                    } else {
-                        value = new Reference(result.getInt(6));
-                    }
+                    final Object value = readValue(result, 4);
                     values.computeIfAbsent(result.getInt(1), e -> new HashMap<>())
                           .computeIfAbsent(result.getInt(2), i -> new LinkedHashMap<>())
-                          .put(result.getString(3), value);
+                          .put(result.getString(3), value!=null ? value : new Reference(result.getInt(7)));
                 }
             }
 
@@ -386,7 +411,7 @@ public final class AhnungDatabase implements AutoCloseable {
             final Map<Integer, List<Instance>> instances = new HashMap<>();
             try(final Statement statement = connection.createStatement();
                 final ResultSet result = statement.executeQuery(
-                        "SELECT evidence, id, type_name FROM instance ORDER BY evidence, ordinal, id")) {
+                        "SELECT evidence, id, type_name, note FROM instance ORDER BY evidence, ordinal, id")) {
                 while(result.next()) {
                     final int evidence = result.getInt(1), id = result.getInt(2);
                     final String typeName = result.getString(3);
@@ -397,7 +422,7 @@ public final class AhnungDatabase implements AutoCloseable {
                             .getOrDefault(evidence, Collections.emptyMap())
                             .getOrDefault(id, Collections.emptyMap());
                     instances.computeIfAbsent(evidence, e -> new ArrayList<>())
-                             .add(new Instance(id, typeName, stored, marked));
+                             .add(new Instance(id, typeName, stored, marked, result.getString(4)));
                 }
             }
 
@@ -405,7 +430,7 @@ public final class AhnungDatabase implements AutoCloseable {
             final List<String> warnings = new ArrayList<>();
             try(final Statement statement = connection.createStatement();
                 final ResultSet result = statement.executeQuery(
-                        "SELECT id, name, image IS NULL, type_name FROM evidence ORDER BY ordinal, id")) {
+                        "SELECT id, name, image IS NULL, type_name, note FROM evidence ORDER BY ordinal, id")) {
                 while(result.next()) {
                     final int id = result.getInt(1);
                     final String name = result.getString(2);
@@ -414,10 +439,27 @@ public final class AhnungDatabase implements AutoCloseable {
                     final Map<String, Object> stored = evidenceValues.getOrDefault(id, Collections.emptyMap());
                     final Snippet snippet = new Snippet(instances.getOrDefault(id, Collections.emptyList()));
                     evidence.add(SchemaMigration.conform(schema,
-                            new Evidence(Integer.toString(id), name, image, typeName, stored, snippet), warnings));
+                            new Evidence(Integer.toString(id), name, image, typeName, stored,
+                                    result.getString(5), snippet), warnings));
                 }
             }
             return new Content(schema, evidence, readDecisions(), warnings);
+        });
+    }
+
+    /** @return how many of each kind are stored, counted by the database */
+    public Map<Stored, Integer> count() throws SQLException {
+        return inTransaction(() -> {
+            final Map<Stored, Integer> counts = new EnumMap<>(Stored.class);
+            try(final Statement statement = connection.createStatement()) {
+                for(final Stored kind : Stored.values()) {
+                    try(final ResultSet result = statement.executeQuery(kind.getQuery())) {
+                        result.next();
+                        counts.put(kind, result.getInt(1));
+                    }
+                }
+            }
+            return counts;
         });
     }
 
@@ -425,13 +467,13 @@ public final class AhnungDatabase implements AutoCloseable {
         final List<Decision> decisions = new ArrayList<>();
         try(final Statement statement = connection.createStatement();
             final ResultSet result = statement.executeQuery(
-                    "SELECT kind, first_evidence, first_instance, second_evidence, second_instance"
+                    "SELECT kind, first_evidence, first_instance, second_evidence, second_instance, note"
                   + " FROM decision"
                   + " ORDER BY first_evidence, first_instance, second_evidence, second_instance")) {
             while(result.next()) {
                 decisions.add(new Decision(Decision.Kind.of(result.getString(1)),
                         new InstanceKey(Integer.toString(result.getInt(2)), result.getInt(3)),
-                        new InstanceKey(Integer.toString(result.getInt(4)), result.getInt(5))));
+                        new InstanceKey(Integer.toString(result.getInt(4)), result.getInt(5)), result.getString(6)));
             }
         }
         return decisions;
@@ -461,7 +503,7 @@ public final class AhnungDatabase implements AutoCloseable {
             statement.setInt(1, key);
             try(final ResultSet result = statement.executeQuery()) {
                 if(!result.next()) {
-                    throw new IOException("Evidence " + key + " doesn't exist anymore.");
+                    throw new IOException("Evidence " + key + " doesn't exist any more.");
                 }
                 return readBlob(result.getBinaryStream(1));
             }
@@ -470,7 +512,7 @@ public final class AhnungDatabase implements AutoCloseable {
         }
     }
 
-    /** @return the evidence's image as stored by {@link #writeImage} */
+    /** @return the evidence's image as stored by {@link #bindImage} */
     private Image storedImage(final int key, final Evidence evidence) {
         return evidence.getImage().isNone() ? Image.NONE : Image.stored(images, key);
     }
@@ -490,10 +532,32 @@ public final class AhnungDatabase implements AutoCloseable {
         }
     }
 
-    /** As text: HSQLDB takes a LocalDate before 15.10.1582 for one of the Julian calendar and shifts it. */
-    private static void setDate(final PreparedStatement statement, final int index,
-                                final LocalDate date) throws SQLException {
-        statement.setString(index, date.toString());
+    /** @return the value of the text, number and date columns starting at the index, null if they have none */
+    private static Object readValue(final ResultSet result, final int index) throws SQLException {
+        if(result.getString(index) != null) {
+            return result.getString(index);
+        }
+        final long number = result.getLong(index + 1);
+        if(!result.wasNull()) {
+            return number;
+        }
+        return result.getObject(index + 2)!=null ? result.getObject(index + 2, LocalDate.class) : null;
+    }
+
+    /** Sets the text, number and date columns starting at the index, those the value isn't of to null. */
+    private static void setValue(final PreparedStatement statement, final int index,
+                                 final Object value) throws SQLException {
+        statement.setNull(index, Types.VARCHAR);
+        statement.setNull(index + 1, Types.BIGINT);
+        statement.setNull(index + 2, Types.DATE);
+        if(value instanceof String) {
+            statement.setString(index, (String)value);
+        } else if(value instanceof Long) {
+            statement.setLong(index + 1, (Long)value);
+        } else if(value instanceof LocalDate) {
+            //as text: HSQLDB takes a LocalDate before 15.10.1582 for one of the Julian calendar and shifts it
+            statement.setString(index + 2, value.toString());
+        }
     }
 
     /** Writes the evidence type and replaces the evidence's values. */
@@ -517,18 +581,12 @@ public final class AhnungDatabase implements AutoCloseable {
             return;
         }
         try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO evidence_value (evidence, attribute, text_value, date_value) VALUES (?, ?, ?, ?)")) {
+                "INSERT INTO evidence_value (evidence, attribute, text_value, number_value, date_value)"
+              + " VALUES (?, ?, ?, ?, ?)")) {
             for(final Map.Entry<String, Object> entry : evidence.getValues().entrySet()) {
-                final Object value = entry.getValue();
                 statement.setInt(1, key);
                 statement.setString(2, entry.getKey());
-                statement.setNull(3, Types.VARCHAR);
-                statement.setNull(4, Types.DATE);
-                if(value instanceof String) {
-                    statement.setString(3, (String)value);
-                } else {
-                    setDate(statement, 4, (LocalDate)value);
-                }
+                setValue(statement, 3, entry.getValue());
                 statement.addBatch();
             }
             statement.executeBatch();
@@ -540,21 +598,23 @@ public final class AhnungDatabase implements AutoCloseable {
             return;
         }
         try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO instance (evidence, id, ordinal, type_name) VALUES (?, ?, ?, ?)")) {
+                "INSERT INTO instance (evidence, id, ordinal, type_name, note) VALUES (?, ?, ?, ?, ?)")) {
             final List<Instance> instances = snippet.getInstances();
             for(int i=0; i<instances.size(); ++i) {
                 statement.setInt(1, evidence);
                 statement.setInt(2, instances.get(i).getId());
                 statement.setInt(3, i);
                 statement.setString(4, instances.get(i).getType());
+                statement.setString(5, instances.get(i).getNote());
                 statement.addBatch();
             }
             statement.executeBatch();
         }
         //after all objects: references point to them
         try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO instance_value (evidence, instance, attribute, ordinal, text_value, date_value, reference)"
-              + " VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                "INSERT INTO instance_value"
+              + " (evidence, instance, attribute, ordinal, text_value, number_value, date_value, reference)"
+              + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
             boolean any = false;
             for(final Instance instance : snippet.getInstances()) {
                 int ordinal = 0;
@@ -564,17 +624,11 @@ public final class AhnungDatabase implements AutoCloseable {
                     statement.setInt(2, instance.getId());
                     statement.setString(3, entry.getKey());
                     statement.setInt(4, ordinal++);
-                    statement.setNull(5, Types.VARCHAR);
-                    statement.setNull(6, Types.DATE);
-                    statement.setNull(7, Types.INTEGER);
-                    if(value instanceof String) {
-                        statement.setString(5, (String)value);
-                    } else if(value instanceof LocalDate) {
-                        setDate(statement, 6, (LocalDate)value);
-                    } else if(value instanceof Reference) {
-                        statement.setInt(7, ((Reference)value).getTarget());
+                    setValue(statement, 5, value);
+                    if(value instanceof Reference) {
+                        statement.setInt(8, ((Reference)value).getTarget());
                     } else {
-                        throw new IllegalArgumentException("Unsupported value " + value);
+                        statement.setNull(8, Types.INTEGER);
                     }
                     statement.addBatch();
                     any = true;
@@ -621,14 +675,15 @@ public final class AhnungDatabase implements AutoCloseable {
             return;
         }
         try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO decision (kind, first_evidence, first_instance, second_evidence, second_instance)"
-              + " VALUES (?, ?, ?, ?, ?)")) {
+                "INSERT INTO decision (kind, first_evidence, first_instance, second_evidence, second_instance,"
+              + " note) VALUES (?, ?, ?, ?, ?, ?)")) {
             for(final Decision decision : decisions) {
                 statement.setString(1, decision.getKind().getKeyword());
                 statement.setInt(2, key(decision.getFirst().getEvidenceId()));
                 statement.setInt(3, decision.getFirst().getInstanceId());
                 statement.setInt(4, key(decision.getSecond().getEvidenceId()));
                 statement.setInt(5, decision.getSecond().getInstanceId());
+                statement.setString(6, decision.getNote());
                 statement.addBatch();
             }
             statement.executeBatch();
@@ -681,12 +736,13 @@ public final class AhnungDatabase implements AutoCloseable {
         return inTransaction(() -> {
             final int id;
             try(final PreparedStatement statement = connection.prepareStatement(
-                    "INSERT INTO evidence (ordinal, name, image, type_name) VALUES (?, ?, ?, ?)",
+                    "INSERT INTO evidence (ordinal, name, image, type_name, note) VALUES (?, ?, ?, ?, ?)",
                     Statement.RETURN_GENERATED_KEYS)) {
                 statement.setInt(1, ordinal);
                 statement.setString(2, evidence.getName());
                 bindImage(statement, 3, evidence.getImage());
                 statement.setString(4, evidence.getType());
+                statement.setString(5, evidence.getNote());
                 statement.executeUpdate();
                 try(final ResultSet keys = statement.getGeneratedKeys()) {
                     if(!keys.next()) {
@@ -702,7 +758,8 @@ public final class AhnungDatabase implements AutoCloseable {
     }
 
     /**
-     * Writes what changed: name, image (only if it changed), type and values, and objects.
+     * Writes what changed: name, image (only if it changed), type and values,
+     * note, and objects.
      *
      * @param old the evidence as stored
      * @param updated the new version, same id
@@ -739,6 +796,14 @@ public final class AhnungDatabase implements AutoCloseable {
             if(!Objects.equals(old.getType(), updated.getType())
                     || !old.getValues().equals(updated.getValues())) {
                 writeType(id, updated);
+            }
+            if(!Objects.equals(old.getNote(), updated.getNote())) {
+                try(final PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE evidence SET note = ? WHERE id = ?")) {
+                    statement.setString(1, updated.getNote());
+                    statement.setInt(2, id);
+                    requireOne(statement.executeUpdate(), id);
+                }
             }
             if(!old.getSnippet().equals(updated.getSnippet())) {
                 replaceSnippet(id, updated.getSnippet());

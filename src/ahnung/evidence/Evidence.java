@@ -1,7 +1,7 @@
 package ahnung.evidence;
 
+import ahnung.schema.Primitive;
 import betterswing.blobs.ImmutableFileBlob;
-import java.time.LocalDate;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -13,11 +13,12 @@ import java.util.UUID;
 /**
  * An image of a record, e.g. a church book's page, with its name, what it is (an
  * evidence type), the values it states about itself (of its type's attributes,
- * e.g. the page, and of its own ones) and the objects deduced from it.
+ * e.g. the page, and of its own ones), a note and the objects deduced from it.
  * <p>
- * Immutable. Values are String or LocalDate, missing ones are left out. The
- * id is stable across edits, so manual merge decisions survive them. New
- * evidence has a random id until the database assigns one.
+ * Immutable. Values are String, Long or LocalDate, missing ones are left
+ * out. The note is any text for the user, it states nothing. The id is stable
+ * across edits, so manual merge decisions survive them. New evidence has a
+ * random id until the database assigns one.
  */
 public final class Evidence {
 
@@ -26,6 +27,7 @@ public final class Evidence {
     private final Image image;
     private final String type;
     private final Map<String, Object> values;
+    private final String note;
     private final Snippet snippet;
 
 
@@ -36,15 +38,23 @@ public final class Evidence {
                 null, Collections.<String, Object>emptyMap(), Snippet.EMPTY);
     }
 
+    /** Evidence without a note. */
+    public Evidence(final String id, final String name, final Image image,
+                    final String type, final Map<String, ?> values, final Snippet snippet)
+            throws NullPointerException, IllegalArgumentException {
+        this(id, name, image, type, values, null, snippet);
+    }
+
     /**
      * @param name nullable
      * @param type its evidence type, null if it has none
      * @param values attribute name to value, null values are left out
-     * @throws IllegalArgumentException if a value is neither String nor LocalDate
+     * @param note any text of the user, null if none
+     * @throws IllegalArgumentException if a value is neither String, Long nor LocalDate
      */
     public Evidence(final String id, final String name, final Image image,
-                    final String type, final Map<String, ?> values, final Snippet snippet)
-            throws NullPointerException, IllegalArgumentException {
+                    final String type, final Map<String, ?> values, final String note,
+                    final Snippet snippet) throws NullPointerException, IllegalArgumentException {
         this.id = Objects.requireNonNull(id);
         this.name = name;
         this.image = Objects.requireNonNull(image);
@@ -55,12 +65,13 @@ public final class Evidence {
             if(value == null) {
                 continue;
             }
-            if(!(value instanceof String || value instanceof LocalDate)) {
+            if(Primitive.ofValue(value) == null) {
                 throw new IllegalArgumentException("Unsupported value " + value);
             }
             copy.put(Objects.requireNonNull(entry.getKey()), value);
         }
         this.values = Collections.unmodifiableMap(copy);
+        this.note = note;
         this.snippet = Objects.requireNonNull(snippet);
     }
 
@@ -89,6 +100,11 @@ public final class Evidence {
         return values;
     }
 
+    /** @return any text of the user, null if none */
+    public String getNote() {
+        return note;
+    }
+
     /** @return the objects deduced from it */
     public Snippet getSnippet() {
         return snippet;
@@ -96,16 +112,16 @@ public final class Evidence {
 
     /** @param id e.g. the one the database assigned on storing */
     public Evidence withId(final String id) throws NullPointerException {
-        return new Evidence(id, name, image, type, values, snippet);
+        return new Evidence(id, name, image, type, values, note, snippet);
     }
 
     /** @param name nullable */
     public Evidence withName(final String name) {
-        return new Evidence(id, name, image, type, values, snippet);
+        return new Evidence(id, name, image, type, values, note, snippet);
     }
 
     public Evidence withImage(final Image image) throws NullPointerException {
-        return new Evidence(id, name, image, type, values, snippet);
+        return new Evidence(id, name, image, type, values, note, snippet);
     }
 
     /**
@@ -114,18 +130,23 @@ public final class Evidence {
      */
     public Evidence withType(final String type, final Map<String, ?> values)
             throws NullPointerException, IllegalArgumentException {
-        return new Evidence(id, name, image, type, values, snippet);
+        return new Evidence(id, name, image, type, values, note, snippet);
+    }
+
+    /** @param note null for none */
+    public Evidence withNote(final String note) {
+        return new Evidence(id, name, image, type, values, note, snippet);
     }
 
     public Evidence withSnippet(final Snippet snippet) throws NullPointerException {
-        return new Evidence(id, name, image, type, values, snippet);
+        return new Evidence(id, name, image, type, values, note, snippet);
     }
 
 
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, image, type, values, snippet);
+        return Objects.hash(id, name, image, type, values, note, snippet);
     }
 
     @Override
@@ -142,6 +163,7 @@ public final class Evidence {
                 && image.equals(other.image)
                 && Objects.equals(type, other.type)
                 && values.equals(other.values)
+                && Objects.equals(note, other.note)
                 && snippet.equals(other.snippet);
     }
 

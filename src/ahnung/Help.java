@@ -110,9 +110,7 @@ public final class Help {
 
     /** @return a small "?" button showing the topic */
     public static JButton button(final Topic topic) {
-        final JButton button = new JButton("?");
-        button.setToolTipText("Help (F1)");
-        button.setMargin(new Insets(1, 6, 1, 6));
+        final JButton button = Buttons.small("?", "Help (F1)");
         button.addActionListener(e -> show(button, topic));
         return button;
     }

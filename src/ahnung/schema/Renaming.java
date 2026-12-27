@@ -142,7 +142,7 @@ public final class Renaming {
         for(final Map.Entry<String, Ink> entry : instance.getInk().entrySet()) {
             ink.put(attribute(instance.getType(), entry.getKey()), entry.getValue());
         }
-        return new Instance(instance.getId(), type(instance.getType()), values, ink);
+        return new Instance(instance.getId(), type(instance.getType()), values, ink, instance.getNote());
     }
 
     /**

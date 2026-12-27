@@ -34,6 +34,11 @@ public final class Describer {
         }
     }
 
+    /** @return the note for HTML, with its lines, cut if it's very long */
+    public static String noteHtml(final String note) {
+        return escape(note.length()<=1000 ? note : note.substring(0, 1000) + "…").replace("\n", "<br>");
+    }
+
     /**
      * @return the values of the evidence's attributes, e.g. "Diözesanarchiv ·
      *         St. Andrä · 12", empty without values
@@ -46,15 +51,14 @@ public final class Describer {
 
     /**
      * @param schema its object types give the order
-     * @return the text and date values, those of its type first, e.g. "Paul
+     * @return the values except references, those of its type first, e.g. "Paul
      *         Huber", maybe empty
      */
     public static String label(final Schema schema, final Instance instance) {
         final StringJoiner joiner = new StringJoiner(" ");
         for(final String attribute : schema.inTypeOrder(instance.getType(), instance.getValues().keySet())) {
-            final Object value = instance.get(attribute);
-            if(!(value instanceof Reference)) {
-                joiner.add(formatValue(value));
+            if(!(instance.get(attribute) instanceof Reference)) {
+                joiner.add(formatValue(instance.get(attribute)));
             }
         }
         return joiner.toString();

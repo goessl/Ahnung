@@ -63,8 +63,8 @@ import javax.swing.SwingUtilities;
  * in the order they were added. Each layer gets a toggle button in the tool
  * bar.</p>
  *
- * <p>Navigation is bounded by "the view center is inside the image": the
- * image can be moved until a corner reaches the center of the view. Zoom
+ * <p>Navigation is bounded by "the view centre is inside the image": the
+ * image can be moved until a corner reaches the centre of the view. Zoom
  * bounds: from the smaller of 100% and fitting the image into the view, to
  * the larger of {@link #MAX_ZOOM} and fitting, but the zoomed image at most
  * {@link #MAX_DRAW_LENGTH} pixels long.</p>
@@ -91,7 +91,7 @@ public class LayeredImagePanel extends JPanel {
 
     /**
      * Longest side the zoomed image may have. Beyond 2^24, integers aren't
-     * exact in float anymore, which the hardware accelerated Java2D
+     * exact in float any more, which the hardware accelerated Java2D
      * pipelines use: pixel lines could go missing. Limits the zoom of huge
      * images only (longest side over 2^18 at {@link #MAX_ZOOM}).
      */
@@ -123,7 +123,7 @@ public class LayeredImagePanel extends JPanel {
      * wheel rotations.
      */
     private static final int MAX_WHEEL_STEPS = 100;
-    /** Shown centered without an image. */
+    /** Shown centred without an image. */
     private static final String NO_IMAGE_TEXT = "<null>";
 
     private final View view;
@@ -149,14 +149,14 @@ public class LayeredImagePanel extends JPanel {
     private final List<Layer> layers = new ArrayList<>();
     private final PropertyChangeListener layerListener = this::layerChanged;
 
-    /** If the image is fitted into the view; {@link #zoom} & the center are ignored then. */
+    /** If the image is fitted into the view; {@link #zoom} & the centre are ignored then. */
     private boolean fit = true;
     /**
      * Requested zoom factor if not {@link #fit}. The effective zoom
      * ({@link #getZoom()}) is this clamped to the current bounds.
      */
     private double zoom = 1;
-    /** Image point shown at the center of the view, if not {@link #fit}. */
+    /** Image point shown at the centre of the view, if not {@link #fit}. */
     private double centerX, centerY;
     /** Accumulated fractional wheel rotation (high resolution wheels, touchpads). */
     private double wheelRotation = 0;
@@ -177,7 +177,7 @@ public class LayeredImagePanel extends JPanel {
         actualSizeAction = createAction("1:1", "Actual size (Ctrl + 1)", this::zoomToActualSize);
         fitAction = createAction("Fit", "Fit to view (Ctrl + 0)", this::zoomToFit);
 
-        zoomLabel = fixedSizeLabel("10000%", SwingConstants.CENTER);
+        zoomLabel = fixedSizeLabel("10000.0%", SwingConstants.CENTER);
         positionLabel = fixedSizeLabel("x 00000, y 00000  #FFFFFF", SwingConstants.RIGHT);
         positionLabel.setToolTipText("Image pixel under the mouse");
         positionLabel.setText("");
@@ -516,7 +516,7 @@ public class LayeredImagePanel extends JPanel {
 
     // ---- Navigation ------------------------------------------------------
 
-    /** Keeps the current view, but doesn't follow the view size anymore. */
+    /** Keeps the current view, but doesn't follow the view size any more. */
     private void leaveFit() {
         if(fit) {
             zoom = getZoom();
@@ -526,7 +526,7 @@ public class LayeredImagePanel extends JPanel {
         }
     }
 
-    /** Shows the image point at the center of the view, clamped to the image. */
+    /** Shows the image point at the centre of the view, clamped to the image. */
     private void setCenter(final double x, final double y) {
         centerX = Math.max(0, Math.min(getImageWidth(), x));
         centerY = Math.max(0, Math.min(getImageHeight(), y));
@@ -553,7 +553,7 @@ public class LayeredImagePanel extends JPanel {
      * same position in the view.
      *
      * @param newZoom The new zoom factor, clamped when used.
-     * @param anchor Point in view coordinates or {@code null} for the center.
+     * @param anchor Point in view coordinates or {@code null} for the centre.
      */
     private void zoomTo(final double newZoom, final Point anchor) {
         if(!hasImage()) {
@@ -649,7 +649,7 @@ public class LayeredImagePanel extends JPanel {
     }
 
     /**
-     * Sets the zoom factor, keeping the center of the view.
+     * Sets the zoom factor, keeping the centre of the view.
      *
      * @param zoom The zoom factor, 1 = 100%, clamped to
      *        [{@link #getMinZoom()}, {@link #getMaxZoom()}].
@@ -695,14 +695,14 @@ public class LayeredImagePanel extends JPanel {
         zoomTo(1, null);
     }
 
-    /** Fits the image into the view, centered, following the view size. */
+    /** Fits the image into the view, centred, following the view size. */
     public void zoomToFit() {
         fit = true;
         updateZoomState();
     }
 
     /**
-     * Shows the image point at the center of the view, keeping the zoom.
+     * Shows the image point at the centre of the view, keeping the zoom.
      *
      * @param x In image coordinates, clamped to the image.
      * @param y In image coordinates, clamped to the image.
@@ -846,7 +846,8 @@ public class LayeredImagePanel extends JPanel {
         @Override
         public void mousePressed(final MouseEvent e) {
             view.requestFocusInWindow();
-            if(lastOnScreen == null && (SwingUtilities.isMiddleMouseButton(e)
+            // Not isMiddleMouseButton: on older Java 8 it's true for Alt + left too
+            if(lastOnScreen == null && (e.getButton() == MouseEvent.BUTTON2
                     || (leftDragPans || spaceDown) && SwingUtilities.isLeftMouseButton(e))) {
                 // Screen coordinates: unaffected by the view moving while dragging
                 lastOnScreen = e.getLocationOnScreen();
@@ -895,7 +896,7 @@ public class LayeredImagePanel extends JPanel {
             }
             final double rotation = e.getPreciseWheelRotation();
             if(!Double.isFinite(rotation)) {
-                // NaN would stick in the sum (or the view center) and break
+                // NaN would stick in the sum (or the view centre) and break
                 // zooming (or scrolling) for good
                 return;
             }

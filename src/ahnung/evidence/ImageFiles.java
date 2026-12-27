@@ -1,5 +1,7 @@
 package ahnung.evidence;
 
+import ahnung.Question;
+import betterswing.blobs.ImmutableBlob;
 import betterswing.blobs.ImmutableFileBlob;
 import java.awt.Color;
 import java.awt.Component;
@@ -16,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import javax.imageio.ImageIO;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.swing.JFileChooser;
 import javax.swing.JOptionPane;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -42,19 +45,31 @@ public final class ImageFiles {
         if(image==null || image.isNone()) {
             return null;
         }
-        try(final InputStream in = image.read().getStream()) {
-            return asShown(ImageIO.read(in));
-        } catch(final IOException | RuntimeException ex) { //some readers throw any on damaged images
-            return null; //damaged image, or the database is gone
+        try {
+            return decode(image.read());
+        } catch(final IOException ex) {
+            return null; //the database is gone
         }
     }
 
     /**
-     * Gray images are read with another brightness than they are shown with,
-     * and the color of transparent pixels isn't seen: neither may count when
+     * @param data the bytes of an image
+     * @return the image as Ahnung shows it, null if it isn't readable
+     */
+    public static BufferedImage decode(final ImmutableBlob data) {
+        try(final InputStream in = data.getStream()) {
+            return asShown(ImageIO.read(new MemoryCacheImageInputStream(in))); //else cached in a file
+        } catch(final IOException | RuntimeException ex) { //some readers throw any on damaged images
+            return null;
+        }
+    }
+
+    /**
+     * Grey images are read with another brightness than they are shown with,
+     * and the colour of transparent pixels isn't seen: neither may count when
      * ink is detected.
      *
-     * @return the image in opaque colors, on white
+     * @return the image in opaque colours, on white
      */
     private static BufferedImage asShown(final BufferedImage image) {
         if(image==null || image.getTransparency()==Transparency.OPAQUE
@@ -112,9 +127,7 @@ public final class ImageFiles {
         if(chooser.showSaveDialog(parent) == JFileChooser.APPROVE_OPTION) {
             directory = chooser.getCurrentDirectory();
             final File file = chooser.getSelectedFile();
-            if(file.exists() && JOptionPane.showConfirmDialog(parent,
-                    file.getName() + " exists, replace it?", "Save image",
-                    JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+            if(file.exists() && !Question.confirmReplace(parent, "Save image", file.getName())) {
                 return;
             }
             try(final InputStream in = image.read().getStream()) {

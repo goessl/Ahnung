@@ -80,7 +80,7 @@ public class MatriculaOnlineTest {
             final String problem = MatriculaOnline.problem(Schema.parse(text, OBJECT_TYPES));
             assertNotNull(text, problem);
             assertEquals("The evidence type MatriculaOnline needs a text attribute \"url\" for the page's address.\n"
-                    + "Add it in Ahnung › Edit schema.", problem);
+                    + "Add it in Edit › Edit schema.", problem);
         }
     }
 

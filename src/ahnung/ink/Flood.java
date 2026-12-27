@@ -7,8 +7,8 @@ import java.util.Arrays;
 
 /**
  * The connected area of pixels passing a test around a seed pixel, as
- * horizontal runs (scanline flood fill): e.g. a piece of ink, a hole in it,
- * or pixels of a similar shade in the image.
+ * horizontal runs (scanline flood fill), e.g. pixels of a similar shade in
+ * the image. Pixels touching at a corner are connected.
  *
  * <p>Fast for large areas: every pixel is tested about three times, the
  * runs need memory per run, not per pixel. The test is only called within a
@@ -27,11 +27,6 @@ public final class Flood {
     private int[] ends = new int[64];
     private int count = 0;
     private long size = 0;
-    private int minX = Integer.MAX_VALUE;
-    private int minY = Integer.MAX_VALUE;
-    private int maxX = -1;
-    private int maxY = -1;
-    private boolean touchesEdge = false;
 
 
 
@@ -42,14 +37,9 @@ public final class Flood {
      * @param x Seed pixel.
      * @param y Seed pixel.
      * @param clip Pixels outside are never tested nor included, e.g. the image.
-     * @param eightConnected If pixels touching at a corner belong together
-     *        (ink), else only along edges (paper between 8-connected ink).
-     * @param stopAtEdge If to stop as soon as the area reaches the clip's
-     *        edge: then it's incomplete (e.g. paper that isn't enclosed).
      * @return The area; empty if the seed is outside the clip or fails the test.
      */
-    public static Flood of(final int x, final int y, final Rectangle clip, final boolean eightConnected,
-            final boolean stopAtEdge, final Test test) {
+    public static Flood of(final int x, final int y, final Rectangle clip, final Test test) {
         final Flood flood = new Flood();
         if(!clip.contains(x, y) || !test.test(x, y)) {
             return flood;
@@ -58,7 +48,6 @@ public final class Flood {
         final int top = clip.y;
         final int right = clip.x + clip.width - 1;
         final int bottom = clip.y + clip.height - 1;
-        final int reach = eightConnected ? 1 : 0;
         // Pixels already in the area, in clip coordinates
         final Bitmap visited = new Bitmap(clip.width, clip.height);
         final byte[] seen = visited.data();
@@ -84,18 +73,12 @@ public final class Flood {
             }
             visited.setSpan(sy - top, x0 - left, x1 - left, true);
             flood.add(sy, x0, x1);
-            if(x0 == left || x1 == right || sy == top || sy == bottom) {
-                flood.touchesEdge = true;
-                if(stopAtEdge) {
-                    return flood;
-                }
-            }
             for(int ny=sy-1; ny<=sy+1; ny+=2) {
                 if(ny < top || ny > bottom) {
                     continue;
                 }
-                final int a = Math.max(left, x0 - reach);
-                final int b = Math.min(right, x1 + reach);
+                final int a = Math.max(left, x0 - 1);
+                final int b = Math.min(right, x1 + 1);
                 boolean inRun = false;
                 for(int nx=a; nx<=b; nx++) {
                     if(!isSeen(seen, stride, nx - left, ny - top) && test.test(nx, ny)) {
@@ -131,10 +114,6 @@ public final class Flood {
         ends[count] = x1;
         count++;
         size += x1 - x0 + 1;
-        minX = Math.min(minX, x0);
-        maxX = Math.max(maxX, x1);
-        minY = Math.min(minY, y);
-        maxY = Math.max(maxY, y);
     }
 
 
@@ -142,16 +121,6 @@ public final class Flood {
     /** @return The number of pixels. */
     public long getSize() {
         return size;
-    }
-
-    /** @return The bounding box, {@code null} if empty. */
-    public Rectangle getBounds() {
-        return size == 0 ? null : new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
-    }
-
-    /** @return If a pixel of the area lies on the clip's edge. */
-    public boolean touchesEdge() {
-        return touchesEdge;
     }
 
     /**

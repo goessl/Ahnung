@@ -5,6 +5,8 @@ import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
 import ahnung.evidence.Reference;
 import ahnung.graph.Entity;
+import ahnung.graph.Link;
+import ahnung.graph.Member;
 import ahnung.graph.StatedValue;
 import java.text.Normalizer;
 import java.util.Arrays;
@@ -17,8 +19,8 @@ import java.util.regex.Pattern;
 /**
  * What the user searches for: words that all have to be found, ignoring case
  * and accents, in the text of evidence or entities. Types count as text, so
- * "Person Huber" finds persons named Huber, and dates as dd.MM.yyyy, so
- * "1850" finds dates of that year.
+ * "Person Huber" finds persons named Huber, and so do numbers and dates, as
+ * dd.MM.yyyy: "1850" finds dates of that year.
  * <p>
  * Immutable.
  */
@@ -30,7 +32,7 @@ public final class Search {
     private static final Pattern MARKS = Pattern.compile("\\p{M}+");
     private static final Pattern SPACE = Pattern.compile("\\s+");
 
-    /** normalized, none empty */
+    /** normalised, none empty */
     private final String[] words;
 
     private Search(final String[] words) {
@@ -68,6 +70,12 @@ public final class Search {
         return true;
     }
 
+    private static void append(final StringBuilder text, final String note) {
+        if(note != null) {
+            text.append(' ').append(note);
+        }
+    }
+
     private static void append(final StringBuilder text, final Map<String, Object> values) {
         for(final Object value : values.values()) {
             if(!(value instanceof Reference)) {
@@ -92,14 +100,16 @@ public final class Search {
             text.append(' ').append(evidence.getType());
         }
         append(text, evidence.getValues());
+        append(text, evidence.getNote());
         for(final Instance instance : evidence.getSnippet().getInstances()) {
             text.append(' ').append(instance.getType());
             append(text, instance.getValues());
+            append(text, instance.getNote());
         }
         return in(text);
     }
 
-    /** @return whether its type and values have all words */
+    /** @return whether its type, values and notes have all words */
     public boolean matches(final Entity entity) {
         if(isEmpty()) {
             return true;
@@ -109,6 +119,12 @@ public final class Search {
             for(final StatedValue value : entity.getValues(i)) {
                 text.append(' ').append(value);
             }
+        }
+        for(final Member member : entity.getMembers()) {
+            append(text, member.getInstance().getNote());
+        }
+        for(final Link link : entity.getLinks()) {
+            append(text, link.getNote());
         }
         return in(text);
     }

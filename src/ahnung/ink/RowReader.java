@@ -62,7 +62,7 @@ final class RowReader {
                 }
                 break;
             default:
-                // Any color model, e.g. gray, indexed, premultiplied, 16 bit
+                // Any colour model, e.g. grey, indexed, premultiplied, 16 bit
                 image.getRGB(0, y, width, 1, argb, 0, width);
                 break;
         }

@@ -51,6 +51,7 @@ public final class MatriculaOnline {
     private static final Pattern FILES  = Pattern.compile("\"files\"\\s*:\\s*\\[(.*?)\\]", Pattern.DOTALL);
     private static final Pattern STRING = Pattern.compile("\"((?:[^\"\\\\]|\\\\.)*)\"");
     private static final String PREFIX = "/image/";
+    private static final String CUT_OFF = "The download was cut off, try again";
 
     private MatriculaOnline() {}
 
@@ -71,7 +72,7 @@ public final class MatriculaOnline {
         return url!=null && url.getPrimitive()==Primitive.TEXT
                ? null
                : "The evidence type " + EVIDENCE_TYPE + " needs a text attribute \"" + URL_ATTRIBUTE
-                 + "\" for the page's address.\nAdd it in Ahnung › Edit schema.";
+                 + "\" for the page's address.\nAdd it in Edit › Edit schema.";
     }
 
     /**
@@ -184,6 +185,24 @@ public final class MatriculaOnline {
         return URI.create(address.replaceFirst("(?i)^http:", "https:"));
     }
 
+    private static byte[] read(final InputStream in) throws IOException {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        final byte[] buffer = new byte[8192];
+        try {
+            for(int n; (n = in.read(buffer)) != -1; ) {
+                if(Thread.currentThread().isInterrupted()) {
+                    throw new InterruptedIOException("Cancelled");
+                }
+                out.write(buffer, 0, n);
+            }
+        } catch(final InterruptedIOException ex) { //or timed out
+            throw ex;
+        } catch(final IOException ex) { //newer Java versions tell it themselves
+            throw new IOException(CUT_OFF, ex);
+        }
+        return out.toByteArray();
+    }
+
     static byte[] get(final URL url) throws IOException {
         final HttpURLConnection c = (HttpURLConnection)url.openConnection();
         c.setConnectTimeout(15_000);
@@ -193,20 +212,13 @@ public final class MatriculaOnline {
             if(code != HttpURLConnection.HTTP_OK) {
                 throw new IOException("Matricula Online answered " + code + " for " + url);
             }
-            try(final InputStream in = c.getInputStream();
-                final ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                final byte[] buffer = new byte[8192];
-                for(int n; (n = in.read(buffer)) != -1; ) {
-                    if(Thread.currentThread().isInterrupted()) {
-                        throw new InterruptedIOException("Cancelled");
-                    }
-                    out.write(buffer, 0, n);
-                }
+            try(final InputStream in = c.getInputStream()) {
+                final byte[] content = read(in);
                 final long length = c.getContentLengthLong(); //-1 if unknown
-                if(length>=0 && out.size()!=length) { //just ends if the connection broke
-                    throw new IOException("The download was cut off, try again");
+                if(length>=0 && content.length!=length) { //Java 8 just ends if the connection broke
+                    throw new IOException(CUT_OFF);
                 }
-                return out.toByteArray();
+                return content;
             }
         } catch(final UnknownHostException ex) {
             throw new IOException("Can't find " + url.getHost() + ": are you online?", ex);

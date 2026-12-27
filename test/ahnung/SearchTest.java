@@ -1,6 +1,7 @@
 package ahnung;
 
 import ahnung.evidence.Evidence;
+import ahnung.evidence.Image;
 import ahnung.evidence.Instance;
 import ahnung.evidence.Reference;
 import ahnung.evidence.Snippet;
@@ -33,7 +34,7 @@ public class SearchTest {
     /** Taufe Jörg Huber, 02.03.1850 in St. Andrä */
     private static Evidence baptism() {
         return new Evidence(new ImmutableFileBlob("Taufbuch 3.jpg", new byte[]{1})).withId("1")
-                .withType("ChurchRecord", values("parish", "St. Andrä", "page", "12"))
+                .withType("ChurchRecord", values("parish", "St. Andrä", "page", "12", "entry", 471L))
                 .withSnippet(new Snippet(Arrays.asList(
                         new Instance(1, "Person", values("forename", "Jörg", "surname", "Huber",
                                 "birth", new Reference(2))),
@@ -66,6 +67,7 @@ public class SearchTest {
         assertTrue("object type and value", finds("Person Huber", baptism));
         assertTrue("dates as shown", finds("02.03.1850", baptism));
         assertTrue(finds("1850", baptism));
+        assertTrue("number", finds("471", baptism));
         assertFalse("all words", finds("Huber Maria", baptism));
         assertFalse(finds("Location", baptism));
         assertEquals(Search.of("Jörg  huber"), Search.of(" jorg HUBER "));
@@ -85,5 +87,18 @@ public class SearchTest {
         }
         assertEquals(1, persons);
         assertEquals(1, events);
+    }
+
+    @Test
+    public void notesAreFound() {
+        final Evidence evidence = new Evidence("1", "scan", Image.NONE, null,
+                Collections.<String, Object>emptyMap(), "torn corner", new Snippet(Collections.singletonList(
+                        new Instance(1, "Person").withNote("lived at the mill"))));
+        assertTrue(Search.of("torn").matches(evidence));
+        assertTrue(Search.of("mill").matches(evidence));
+        final Entity person = Merger.merge(Schema.EMPTY, Collections.singletonList(evidence),
+                Collections.<Decision>emptyList()).getEntities().get(0);
+        assertTrue(Search.of("mill").matches(person));
+        assertFalse("of the evidence, not of the person", Search.of("torn").matches(person));
     }
 }

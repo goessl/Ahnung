@@ -30,12 +30,17 @@ enum ToolIcon implements Icon {
     REDO(ToolIcon::redo),
     HAND(ToolIcon::hand),
     RECTANGLE(ToolIcon::rectangle),
+    OVAL(ToolIcon::oval),
     LASSO(ToolIcon::lasso),
+    WAND(ToolIcon::wand),
+    ALL(ToolIcon::all),
+    NONE(ToolIcon::none),
+    INVERT(ToolIcon::invert),
+    DETECT(ToolIcon::detect),
+    FILL_AREA(ToolIcon::fillArea),
+    ERASE_AREA(ToolIcon::eraseArea),
     PEN(ToolIcon::pen),
     ERASER(ToolIcon::eraser),
-    FILL(ToolIcon::fill),
-    WAND(ToolIcon::wand),
-    ERASE_AREA(ToolIcon::eraseArea),
     VERIFY(ToolIcon::verify);
 
     private static final int SIZE = 32;
@@ -44,6 +49,8 @@ enum ToolIcon implements Icon {
     private static final Color YELLOW = new Color(0xF4B73B);
     private static final Color BLUE = new Color(0x2F74D0);
     private static final Color PINK = new Color(0xF29BA9);
+    /** Of what is selected. */
+    private static final Color AREA = new Color(0x8DB9EE);
 
     private final Consumer<Graphics2D> drawing;
 
@@ -76,13 +83,37 @@ enum ToolIcon implements Icon {
         return SIZE;
     }
 
+    /** @return This icon at half its size. */
+    Icon small() {
+        return new Icon() {
+            @Override
+            public void paintIcon(final Component c, final Graphics g, final int x, final int y) {
+                final Graphics2D g2 = (Graphics2D)g.create();
+                g2.translate(x, y);
+                g2.scale(0.5, 0.5);
+                ToolIcon.this.paintIcon(c, g2, 0, 0);
+                g2.dispose();
+            }
+
+            @Override
+            public int getIconWidth() {
+                return SIZE / 2;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return SIZE / 2;
+            }
+        };
+    }
+
 
 
     private static BasicStroke round(final double width) {
         return new BasicStroke((float)width, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
     }
 
-    /** Fills with the color, outlined dark. */
+    /** Fills with the colour, outlined dark. */
     private static void solid(final Graphics2D g, final Shape shape, final Color color) {
         g.setColor(color);
         g.fill(shape);
@@ -143,20 +174,47 @@ enum ToolIcon implements Icon {
 
     private static void rectangle(final Graphics2D g) {
         dashed(g, new Rectangle2D.Double(4, 7, 24, 18));
-        handwriting(g);
+    }
+
+    private static void oval(final Graphics2D g) {
+        dashed(g, new Ellipse2D.Double(3, 6, 26, 20));
     }
 
     private static void lasso(final Graphics2D g) {
         dashed(g, loop());
+    }
+
+    /** Drawn for the small size, as the next two. */
+    private static void all(final Graphics2D g) {
+        solid(g, new Rectangle2D.Double(3, 5, 26, 22), AREA);
+    }
+
+    private static void none(final Graphics2D g) {
+        solid(g, new Rectangle2D.Double(3, 5, 26, 22), Color.WHITE);
+    }
+
+    private static void invert(final Graphics2D g) {
+        all(g);
+        solid(g, new Rectangle2D.Double(10, 11, 12, 10), Color.WHITE);
+    }
+
+    private static void detect(final Graphics2D g) {
+        rectangle(g);
         handwriting(g);
     }
 
+    private static void fillArea(final Graphics2D g) {
+        g.setColor(INK);
+        g.fill(new Rectangle2D.Double(7, 10, 18, 12));
+        rectangle(g);
+    }
+
     private static void eraseArea(final Graphics2D g) {
-        dashed(g, loop());
+        rectangle(g);
         g.setColor(INK);
         g.setStroke(round(3));
-        g.draw(new Line2D.Double(12, 11, 20, 19));
-        g.draw(new Line2D.Double(20, 11, 12, 19));
+        g.draw(new Line2D.Double(12, 12, 20, 20));
+        g.draw(new Line2D.Double(20, 12, 12, 20));
     }
 
     private static void hand(final Graphics2D g) {
@@ -203,27 +261,6 @@ enum ToolIcon implements Icon {
         solid(g, new Rectangle2D.Double(13, 10.5, 11, 12), Color.WHITE);
         g.setColor(PINK);
         g.fill(new Rectangle2D.Double(24, 11.3, 2.5, 10.4));
-    }
-
-    private static void fill(final Graphics2D g) {
-        final Path2D.Double drop = new Path2D.Double();
-        drop.moveTo(27, 18);
-        drop.curveTo(30.5, 23, 30, 27, 27, 27);
-        drop.curveTo(24, 27, 23.5, 23, 27, 18);
-        g.setColor(INK);
-        g.fill(drop);
-
-        final Path2D.Double bucket = new Path2D.Double();
-        bucket.moveTo(14, 6);
-        bucket.lineTo(25.5, 17.5);
-        bucket.lineTo(14.5, 27);
-        bucket.lineTo(4, 16);
-        bucket.closePath();
-        solid(g, bucket, Color.WHITE);
-        final Area ink = new Area(bucket);
-        ink.intersect(new Area(new Rectangle2D.Double(0, 16.5, SIZE, SIZE)));
-        solid(g, ink, INK);
-        g.draw(new Line2D.Double(9, 3.5, 17, 12)); //handle
     }
 
     private static void wand(final Graphics2D g) {

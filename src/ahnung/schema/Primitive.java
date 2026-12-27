@@ -5,11 +5,12 @@ import java.time.LocalDate;
 
 
 /**
- * What attribute values are besides references: text or dates. Named as the
- * user sees them, also in the schema.
+ * What attribute values are besides references: text, whole numbers or dates.
+ * Named as the user sees them, also in the schema.
  */
 public enum Primitive {
     TEXT("Text", String.class),
+    NUMBER("Number", Long.class),
     DATE("Date", LocalDate.class);
 
 
@@ -39,7 +40,7 @@ public enum Primitive {
 
     /**
      * @param value nullable value
-     * @return the primitive of a String or LocalDate, null for anything else
+     * @return the primitive of a String, Long or LocalDate, null for anything else
      */
     public static Primitive ofValue(final Object value) {
         for(final Primitive primitive : values()) {

@@ -7,6 +7,7 @@ import ahnung.evidence.Snippet;
 import ahnung.graph.Decision;
 import ahnung.graph.Merger;
 import betterswing.blobs.ImmutableFileBlob;
+import java.awt.Color;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -59,8 +60,8 @@ public class SchemaTest {
 
     @Test
     public void genealogySchemaFile() throws IOException, SchemaException {
-        final Schema schema = SchemaFiles.read(new File("schemas/Genealogy.schema"));
-        assertEquals("[Location, Event, Person, Marriage]", names(schema.getObjectTypes()).toString());
+        final Schema schema = SchemaFiles.read(new File("schemas/genealogy.schema"));
+        assertEquals("the first four colours are theirs", "[Person, Event, Location, Marriage]", names(schema.getObjectTypes()).toString());
         final Type person = schema.getObjectType("Person");
         assertEquals("Person: forename, middlename, surname, birth → Event, death → Event,"
                 + " father → Person, mother → Person", person.describe());
@@ -71,7 +72,7 @@ public class SchemaTest {
         assertTrue(person.getAttribute("birth").isReference());
         assertNull(person.getAttribute("birth").getPrimitive());
         assertEquals(Primitive.DATE, schema.getObjectType("Event").getAttribute("timestamp").getPrimitive());
-        assertEquals("Marriage: event → Event, groom → Person, bride → Person",
+        assertEquals("Marriage: event → Event, groom → Person (identifying), bride → Person (identifying)",
                 schema.getObjectType("Marriage").describe());
 
         assertEquals("[MatriculaOnline]", names(schema.getEvidenceTypes()).toString());
@@ -82,8 +83,8 @@ public class SchemaTest {
 
     @Test
     public void grampsSchemaFileHasAllOfGenealogy() throws IOException, SchemaException {
-        final Schema gramps = SchemaFiles.read(new File("schemas/Gramps.schema"));
-        final Schema genealogy = SchemaFiles.read(new File("schemas/Genealogy.schema"));
+        final Schema gramps = SchemaFiles.read(new File("schemas/gramps.schema"));
+        final Schema genealogy = SchemaFiles.read(new File("schemas/genealogy.schema"));
         for(final Type type : genealogy.getObjectTypes()) {
             for(final Attribute attribute : type.getAttributes()) {
                 assertEquals(type.getName(), attribute,
@@ -95,13 +96,13 @@ public class SchemaTest {
     }
 
     /**
-     * Objects agreeing on a text or date are merged with all they refer to:
+     * Objects agreeing on a text, number or date are merged with all they refer to:
      * only persons may have such values and refer to persons, else e.g. all
      * weavers with compatible names would be one.
      */
     @Test
     public void grampsSchemaFileNeverMixesUpPersons() throws IOException, SchemaException {
-        final Schema gramps = SchemaFiles.read(new File("schemas/Gramps.schema"));
+        final Schema gramps = SchemaFiles.read(new File("schemas/gramps.schema"));
         for(final Type type : gramps.getObjectTypes()) {
             final boolean values = type.getAttributes().stream().anyMatch(attribute -> !attribute.isReference());
             assertTrue(type.toString(), type.getName().equals("Person") || !values
@@ -130,7 +131,7 @@ public class SchemaTest {
     /** An approximate date or a cause of death many share doesn't make their events one. */
     @Test
     public void grampsSchemaFileKeepsEventsApart() throws IOException, SchemaException {
-        final Schema gramps = SchemaFiles.read(new File("schemas/Gramps.schema"));
+        final Schema gramps = SchemaFiles.read(new File("schemas/gramps.schema"));
         for(final Attribute attribute : gramps.getObjectType("Event").getAttributes()) {
             assertNotEquals(attribute.toString(), Primitive.TEXT, attribute.getPrimitive());
         }
@@ -190,11 +191,49 @@ public class SchemaTest {
             Files.delete(file.toPath());
         }
 
-        final Schema genealogy = SchemaFiles.read(new File("schemas/Genealogy.schema"));
+        final Schema genealogy = SchemaFiles.read(new File("schemas/genealogy.schema"));
         assertEquals(genealogy, Schema.parseText(genealogy.toText()));
         assertEquals("", Schema.EMPTY.toText());
         assertTrue(Schema.parseText("// nothing").isEmpty());
         assertEquals(Schema.EMPTY, Schema.parseText(""));
+    }
+
+    @Test
+    public void objectTypesMayHaveAColor() throws SchemaException {
+        final Schema schema = Schema.parseText("evidence type Letter { }\n"
+                + "type Person #f0b2f7 { Text name, Event birth } type Event { }");
+        final Color pink = new Color(0xF0B2F7);
+        assertEquals(pink, schema.getObjectType("Person").getColor());
+        assertNull(schema.getObjectType("Event").getColor());
+        assertEquals("evidence type Letter { }\n\n"
+                + "type Person #F0B2F7 { Text name, Event birth }\ntype Event { }\n", schema.toText());
+        assertEquals(schema, Schema.parseText(schema.toText()));
+
+        assertEquals(pink, TypeColors.of(schema).get("Person"));
+        assertEquals("the others keep theirs", TypeColors.automatic(1), TypeColors.of(schema).get("Event"));
+
+        final Schema changed = schema.withColor("Event", new Color(1, 2, 3, 4)).withColor("Person", null);
+        assertEquals("type Person { Text name, Event birth }\ntype Event #010203 { }\n", changed.getObjectTypesText());
+        assertEquals(schema.getEvidenceTypes(), changed.getEvidenceTypes());
+        assertNotEquals(schema, changed);
+        assertEquals(schema, changed.withColor("Event", null).withColor("Person", pink));
+
+        //on several lines
+        final Schema gramps = Schema.parse("type Person { Text a123456789, Text b123456789, Text c123456789,"
+                + " Text d123456789, Text e123456789 }").withColor("Person", pink);
+        assertTrue(gramps.toText(), gramps.toText().startsWith("type Person #F0B2F7 {\n    Text a123456789,\n"));
+        assertEquals(gramps, Schema.parseText(gramps.toText()));
+    }
+
+    @Test
+    public void refusesWrongColors() {
+        for(final String color : new String[]{"#12345", "#1234567", "#12345G", "#", "#red"}) {
+            final String message = parseError("type A " + color + " { }").getMessage();
+            assertTrue(message, message.startsWith("Line 1, column 8: '" + color + "' is no colour"));
+        }
+        assertTrue(parseError("type A #123456 #123456 { }").getMessage().contains("Expected '{'"));
+        final String message = parseError("type A #123456 { }", "").getMessage();
+        assertTrue(message, message.contains("Evidence types have no colour"));
     }
 
     @Test
@@ -251,7 +290,7 @@ public class SchemaTest {
     public void evidenceTypeErrors() {
         assertTrue(parseError("type A { Text! x }").getMessage().contains("can't be required"));
         final SchemaException reference = parseError("type A { Person p } type Person { }", "");
-        assertTrue(reference.getMessage(), reference.getMessage().contains("evidence types are Text or Date"));
+        assertTrue(reference.getMessage(), reference.getMessage().contains("evidence types are Text, Number or Date"));
         assertEquals(10, reference.getColumn());
         final SchemaException nameless = parseError("type A { Text! }", "");
         assertTrue(nameless.getMessage(), nameless.getMessage().contains("an attribute name"));
@@ -296,12 +335,12 @@ public class SchemaTest {
     }
 
     @Test
-    public void evidenceValuesAreTextOrDates() {
+    public void evidenceValuesAreNoReferences() {
         assertEquals("without a type too", values("page", "12"),
                 evidence("e.png").withType(null, values("page", "12")).getValues());
         try {
             evidence("e.png").withType("Letter", values("sender", new Reference(1)));
-            fail("evidence values are text or dates");
+            fail("evidence values are no references");
         } catch(final IllegalArgumentException ex) {
             //expected
         }
@@ -360,7 +399,8 @@ public class SchemaTest {
         assertTrue(parseError("type A { Text x } type B {").getMessage().contains("'}'"));
         assertTrue(parseError("type A { Text x type B { }").getMessage().contains("found 'type'"));
         assertTrue(parseError("class A { }").getMessage().contains("Expected 'type'"));
-        assertTrue(parseError("type A { Text x = 1 }").getMessage().contains("Unexpected character"));
+        assertTrue(parseError("type A { Text x ? 1 }").getMessage().contains("Unexpected character"));
+        assertTrue(parseError("type A { Text x = 1 }").getMessage().contains("found '='"));
         assertTrue(parseError("/* open").getMessage().contains("Unterminated"));
     }
 
@@ -403,20 +443,87 @@ public class SchemaTest {
             assertFalse(name, Schema.isTypeName(name));
             assertFalse(name, Schema.isAttributeName(name));
         }
-        for(final String name : new String[]{"Text", "Date", "type"}) {
+        for(final String name : new String[]{"Text", "Number", "Date", "type"}) {
             assertFalse(name, Schema.isTypeName(name));
             assertTrue(name, Schema.isAttributeName(name));
         }
     }
 
     @Test
+    public void numbers() throws SchemaException {
+        final Schema schema = Schema.parse("type Census { Number! page }", "type Person { Number~ age, Number number }");
+        assertEquals("type Person { Number~ age, Number number }", schema.getObjectTypesText());
+        assertEquals("age (number) (not identifying)",
+                schema.getObjectType("Person").getAttribute("age").describe());
+        assertEquals("number (number)", schema.getObjectType("Person").getAttribute("number").describe());
+        assertEquals("page (number)*", schema.getEvidenceType("Census").getAttribute("page").describe());
+        assertEquals(schema.toText(), Schema.parseText(schema.toText()).toText());
+        assertTrue(parseError("type Number { Text name }").getMessage(),
+                parseError("type Number { Text name }").getMessage().contains("Number"));
+    }
+
+    @Test
     public void primitives() {
         assertEquals(Primitive.TEXT, Primitive.of("Text"));
         assertNull(Primitive.of("String"));
+        assertEquals(Primitive.NUMBER, Primitive.of("Number"));
+        assertEquals(Primitive.NUMBER, Primitive.ofValue(12L));
+        assertNull("only long", Primitive.ofValue(12));
+        assertFalse(new Attribute("n", "Number").accepts("12"));
         assertEquals(Primitive.DATE, Primitive.ofValue(LocalDate.of(1900, 1, 1)));
         assertNull(Primitive.ofValue(new Reference(1)));
         assertTrue(new Attribute("d", "Date").accepts(LocalDate.of(1900, 1, 1)));
         assertFalse(new Attribute("d", "Date").accepts("1900"));
         assertTrue(new Attribute("p", "Person").accepts(new Reference(1)));
+    }
+
+    @Test
+    public void attributesThatDontIdentify() throws SchemaException {
+        final Schema schema = Schema.parse("type Person { Text name, Text~ religion, Date ~ seen, Person father }");
+        final Type person = schema.getObjectType("Person");
+        assertTrue(person.getAttribute("name").isIdentifying());
+        assertFalse(person.getAttribute("religion").isIdentifying());
+        assertFalse(person.getAttribute("seen").isIdentifying());
+        assertNotEquals(new Attribute("religion", "Text"), person.getAttribute("religion"));
+        assertEquals("Text~ religion", person.getAttribute("religion").toString());
+        assertEquals("religion (not identifying)", person.getAttribute("religion").describe());
+        assertEquals("type Person { Text name, Text~ religion, Date~ seen, Person father }\n",
+                Schema.of(schema.getEvidenceTypes(), schema.getObjectTypes()).toText());
+
+        //references the other way round
+        final Type marriage = Schema.parse("type Person { } type Marriage { Person= groom, Person witness }")
+                .getObjectType("Marriage");
+        assertTrue(marriage.getAttribute("groom").isIdentifying());
+        assertFalse(marriage.getAttribute("witness").isIdentifying());
+        assertEquals("Person= groom", marriage.getAttribute("groom").toString());
+        assertEquals("groom → Person (identifying)", marriage.getAttribute("groom").describe());
+        assertEquals("witness → Person", marriage.getAttribute("witness").describe());
+        assertEquals(new Attribute("witness", "Person"), marriage.getAttribute("witness"));
+
+        for(final String wrong : new String[]{"type P { P~ father }", "type P { Text= name }", "type P { P=~ x }", "type P { Text~ }", "type P { Text!~ x }"}) {
+            try {
+                Schema.parse(wrong);
+                fail(wrong);
+            } catch(final SchemaException ex) {
+                assertNotNull(ex.getMessage());
+            }
+        }
+        try {
+            Schema.parse("type Letter { Text~ sender }", "");
+            fail("evidence isn't merged");
+        } catch(final SchemaException ex) {
+            assertTrue(ex.getMessage(), ex.getMessage().contains("never identify"));
+        }
+    }
+
+    /** People of one religion or gender are still different people. */
+    @Test
+    public void grampsSchemaFileHasWhatManyShare() throws IOException, SchemaException {
+        final Schema gramps = SchemaFiles.read(new File("schemas/gramps.schema"));
+        final Map<String, Object> shared = values("gender", "m", "religion", "rk");
+        assertEquals(2, Merger.merge(gramps, Arrays.asList(
+                evidence("a").withId("a").withSnippet(new Snippet(Arrays.asList(new Instance(1, "Person", shared)))),
+                evidence("b").withId("b").withSnippet(new Snippet(Arrays.asList(new Instance(1, "Person", shared))))),
+                Collections.<Decision>emptyList()).getEntities().size());
     }
 }

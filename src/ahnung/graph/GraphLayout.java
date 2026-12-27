@@ -25,8 +25,8 @@ final class GraphLayout {
 
     /** Preferred gap between connected boxes. */
     private static final double K = 70;
-    /** Pull towards the origin per unit of distance. */
-    private static final double GRAVITY = 0.1;
+    /** Pull towards the origin per unit of distance, normally and to arrange boxes densely. */
+    private static final double GRAVITY = 0.1, DENSE_GRAVITY = 1;
     private static final double MIN_GAP = 10;
     private static final double PADDING = 18;
     /** Up to this many boxes all pairs repel each other. */
@@ -35,6 +35,18 @@ final class GraphLayout {
     private static final double CELL = 6 * K;
 
     private final Random random = new Random(42);
+    private boolean dense = false;
+
+
+
+    /**
+     * @param dense whether to arrange the boxes closer together: good for
+     *        some of the types, all of them need the room for their references.
+     *        Big graphs are dense anyway
+     */
+    void setDense(final boolean dense) {
+        this.dense = dense;
+    }
 
 
 
@@ -72,13 +84,14 @@ final class GraphLayout {
             b.dy += fy;
         }
 
-        //gravity, move limited by the temperature
+        //gravity, move limited by the temperature; more would squeeze big graphs into overlaps
+        final double gravity = dense && nodes.size()<=EXACT ? DENSE_GRAVITY : GRAVITY;
         for(final Node node : nodes) {
             if(node.pinned) {
                 continue;
             }
-            node.dx -= node.x * GRAVITY;
-            node.dy -= node.y * GRAVITY;
+            node.dx -= node.x * gravity;
+            node.dy -= node.y * gravity;
             final double length = Math.sqrt(node.dx*node.dx + node.dy*node.dy);
             if(length > 0) {
                 final double move = Math.min(length, temperature);

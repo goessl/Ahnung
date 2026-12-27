@@ -77,6 +77,22 @@ public final class Bitmap {
      */
     public void setSpan(final int y, final int x0, final int x1, final boolean value)
             throws IndexOutOfBoundsException {
+        setSpan(y, x0, x1, value, null);
+    }
+
+    /**
+     * Sets those pixels of a horizontal span that are set in another bitmap
+     * too, e.g. a selection.
+     *
+     * @param x0 First pixel, inclusive.
+     * @param x1 Last pixel, inclusive, &ge; x0.
+     * @param within Of the same size, {@code null}: all of the span.
+     */
+    public void setSpan(final int y, final int x0, final int x1, final boolean value, final Bitmap within)
+            throws IndexOutOfBoundsException, IllegalArgumentException {
+        if(within != null) {
+            checkSize(within);
+        }
         checkBounds(x0, y);
         checkBounds(x1, y);
         if(x1 < x0) {
@@ -89,24 +105,33 @@ public final class Bitmap {
         final int firstMask = 0xFF >>> (x0 & 7);
         final int lastMask = (0xFF00 >>> ((x1 & 7) + 1)) & 0xFF;
         if(first == last) {
-            setBits(first, firstMask & lastMask, value);
+            setBits(first, firstMask & lastMask, value, within);
         } else {
-            setBits(first, firstMask, value);
-            Arrays.fill(data, first + 1, last, value ? (byte)0xFF : 0);
-            setBits(last, lastMask, value);
+            setBits(first, firstMask, value, within);
+            if(within == null) {
+                Arrays.fill(data, first + 1, last, value ? (byte)0xFF : 0);
+            } else {
+                for(int i=first+1; i<last; i++) {
+                    setBits(i, 0xFF, value, within);
+                }
+            }
+            setBits(last, lastMask, value, within);
         }
     }
 
     /**
-     * Sets the pixels whose centers lie within a circle (clipped to the
-     * bitmap), e.g. a round brush. Pixel (x, y) has its center at
-     * (x + 0.5, y + 0.5). Small circles are blocky: diameter 1 centered on
-     * a pixel center is that pixel, 2 centered on a pixel corner the 2
+     * Sets the pixels whose centres lie within a circle (clipped to the
+     * bitmap), e.g. a round brush. Pixel (x, y) has its centre at
+     * (x + 0.5, y + 0.5). Small circles are blocky: diameter 1 centred on
+     * a pixel centre is that pixel, 2 centred on a pixel corner the 2
      * &times; 2 pixels around it, 3 a 3 &times; 3 square, 5 a disc.
+     *
+     * @param within Of the same size: only pixels set there are changed; {@code null}: all of the circle.
      */
-    public void fillCircle(final double centerX, final double centerY, final double diameter, final boolean value) {
+    public void fillCircle(final double centerX, final double centerY, final double diameter, final boolean value,
+            final Bitmap within) {
         final double radius = diameter / 2;
-        // Tolerance: centers exactly on the circle belong to it, despite rounding
+        // Tolerance: centres exactly on the circle belong to it, despite rounding
         final double r2 = radius * radius + 1e-9;
         final int y0 = (int)Math.max(0, Math.floor(centerY - radius - 0.5));
         final int y1 = (int)Math.min(height - 1, Math.ceil(centerY + radius - 0.5));
@@ -119,13 +144,14 @@ public final class Bitmap {
             final int x0 = (int)Math.max(0, Math.ceil(centerX - half - 0.5));
             final int x1 = (int)Math.min(width - 1, Math.floor(centerX + half - 0.5));
             if(x0 <= x1) {
-                setSpan(y, x0, x1, value);
+                setSpan(y, x0, x1, value, within);
             }
         }
     }
 
-    private void setBits(final int index, final int mask, final boolean value) {
-        data[index] = (byte)(value ? data[index] | mask : data[index] & ~mask);
+    private void setBits(final int index, final int mask, final boolean value, final Bitmap within) {
+        final int bits = within == null ? mask : mask & within.data[index];
+        data[index] = (byte)(value ? data[index] | bits : data[index] & ~bits);
     }
 
     /**
@@ -218,11 +244,11 @@ public final class Bitmap {
     }
 
     /**
-     * Creates an image showing the bitmap: foreground in the given color,
+     * Creates an image showing the bitmap: foreground in the given colour,
      * background transparent. It shares the bits, so it shows later changes
      * too (repaint, e.g. by {@code Layer.contentChanged()}).
      *
-     * @param color The foreground color, its alpha is respected.
+     * @param color The foreground colour, its alpha is respected.
      */
     public BufferedImage createImage(final Color color) {
         return createImage(new Color(0, 0, 0, 0), color);
@@ -275,7 +301,7 @@ public final class Bitmap {
     }
 
     /**
-     * Copies the bits of a packed 1-bit image with a 2-color palette, inverted
+     * Copies the bits of a packed 1-bit image with a 2-colour palette, inverted
      * if its index 0 is the dark one.
      *
      * @return If the image was of that kind and copied.

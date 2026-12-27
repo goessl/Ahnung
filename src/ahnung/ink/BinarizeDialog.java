@@ -48,14 +48,14 @@ import javax.swing.WindowConstants;
 
 /**
  * Modal dialog detecting the ink of one region of an image on its own, e.g.
- * around a word: the histogram and the cutoff are of this region only. It's
- * a rectangle or drawn with the lasso: then what is outside the outline is
- * cut away, it isn't shown and its ink stays as it is.
+ * around a word: the histogram and the cutoff are of this region only. It
+ * may have any shape: what isn't selected of the rectangle around it is cut
+ * away, it isn't shown and its ink stays as it is.
  *
  * <p>Methods: one cutoff; two cutoffs, where fainter ink counts only if
  * connected to certain ink (keeps hairlines, drops faint specks); adaptive
  * (Sauvola), a cutoff per pixel from its surroundings. What is thresholded:
- * a channel of the image, or the distance to ink colors picked from it with
+ * a channel of the image, or the distance to ink colours picked from it with
  * an eyedropper (e.g. brown ink apart from blue printed ruling).</p>
  *
  * <p>Shows the region with the resulting ink as a live overlay. On OK the
@@ -66,8 +66,8 @@ public class BinarizeDialog extends JDialog {
 
     /** Milliseconds the parameters have to rest before the slower methods recompute the preview. */
     public static final int PREVIEW_DELAY = 60;
-    /** Item of the channel box: threshold the distance to the ink colors. */
-    private static final String INK_COLORS_ITEM = "Ink colors";
+    /** Item of the channel box: threshold the distance to the ink colours. */
+    private static final String INK_COLORS_ITEM = "Ink colours";
     /** Side of the square averaged by the eyedropper, in image pixels. */
     private static final int PICK_SIZE = 3;
     private static final Color INK_COLOR = InkLayer.SELECTED_COLOR;
@@ -107,9 +107,9 @@ public class BinarizeDialog extends JDialog {
     private final JLabel countLabel;
     private final JSlider opacitySlider;
 
-    /** The picked colors, {@code null} until ink colors were chosen. */
+    /** The picked colours, {@code null} until ink colours were chosen. */
     private InkColors inkColors;
-    /** While the controls are synchronized: their events aren't the user's. */
+    /** While the controls are synchronised: their events aren't the user's. */
     private boolean updating = false;
     private boolean confirmed = false;
 
@@ -158,7 +158,7 @@ public class BinarizeDialog extends JDialog {
         previewTimer.setRepeats(false);
 
         viewer = new LayeredImagePanel(part);
-        // What the lasso leaves out looks like nothing: as around the image
+        // What isn't selected looks like nothing: as around the image
         final Bitmap outside = selected.copy();
         outside.invert();
         viewer.addOverlay(new Layer("Outside", outside.createImage(LayeredImagePanel.OUTSIDE_COLOR)) {
@@ -209,26 +209,27 @@ public class BinarizeDialog extends JDialog {
         channelComboBox.addItem(INK_COLORS_ITEM);
         channelComboBox.setSelectedItem(settings.isUseInkColors() ? INK_COLORS_ITEM : settings.getChannel());
         channelComboBox.setToolTipText("What is thresholded: a channel of the image, "
-                + "or the distance to ink colors picked from it");
+                + "or the distance to ink colours picked from it");
         channelComboBox.addActionListener(e -> sourceChanged());
+        channelComboBox.setPreferredSize(methodComboBox.getPreferredSize()); //its own is too narrow in Nimbus
 
         inkSwatches = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
         otherSwatches = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
         pickInkButton = new JToggleButton("Pick");
-        pickInkButton.setToolTipText("Then click ink in the image: its color is added to the ink colors");
+        pickInkButton.setToolTipText("Then click ink in the image: its colour is added to the ink colours");
         pickOtherButton = new JToggleButton("Pick");
         pickOtherButton.setToolTipText("Then click paper, printed ruling or a stain in the image: "
-                + "its color is added to what isn't ink");
+                + "its colour is added to what isn't ink");
         pickInkButton.addActionListener(e -> pickingChanged(pickInkButton));
         pickOtherButton.addActionListener(e -> pickingChanged(pickOtherButton));
         final JButton estimateButton = new JButton("Reset");
-        estimateButton.setToolTipText("Estimate one ink & one paper color from this region again");
+        estimateButton.setToolTipText("Estimate one ink & one paper colour from this region again");
         estimateButton.addActionListener(e -> setInkColors(InkColors.estimate(part, selected)));
         colorsPanel = new JPanel();
         colorsPanel.setLayout(new BoxLayout(colorsPanel, BoxLayout.Y_AXIS));
         colorsPanel.add(row(fixedLabel("Ink"), inkSwatches, pickInkButton));
         colorsPanel.add(row(fixedLabel("Not ink"), otherSwatches, pickOtherButton));
-        colorsPanel.add(row(new JLabel("Click a color to remove it."), estimateButton));
+        colorsPanel.add(row(new JLabel("Click a colour to remove it."), estimateButton));
         colorsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         brightCheckBox = new JCheckBox("Ink is brighter", settings.isBrightForeground());
@@ -307,13 +308,12 @@ public class BinarizeDialog extends JDialog {
         controls.add(Box.createVerticalGlue());
 
         final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttons.add(Help.button(Help.Topic.INK));
         buttons.add(okButton);
         buttons.add(cancelButton);
 
         final JPanel east = new JPanel(new BorderLayout());
         east.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        east.add(controls, BorderLayout.CENTER);
+        east.add(Help.corner(controls, Help.Topic.INK), BorderLayout.CENTER);
         east.add(buttons, BorderLayout.SOUTH);
 
         final JPanel content = new JPanel(new BorderLayout());
@@ -322,7 +322,6 @@ public class BinarizeDialog extends JDialog {
         setContentPane(content);
 
         getRootPane().setDefaultButton(okButton);
-        Help.install(getRootPane(), Help.Topic.INK);
         getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "cancel");
         getRootPane().getActionMap().put("cancel", new AbstractAction() {
@@ -383,7 +382,7 @@ public class BinarizeDialog extends JDialog {
         return INK_COLORS_ITEM.equals(channelComboBox.getSelectedItem());
     }
 
-    /** @return If ink is at the bright end of the values; never for ink colors (ink is 0). */
+    /** @return If ink is at the bright end of the values; never for ink colours (ink is 0). */
     private boolean isBright() {
         return brightCheckBox.isSelected() && !isInkColors();
     }
@@ -421,7 +420,7 @@ public class BinarizeDialog extends JDialog {
     }
 
     /**
-     * Synchronizes the controls and recomputes the preview.
+     * Synchronises the controls and recomputes the preview.
      *
      * @param strong The strong cutoff with two cutoffs, else ignored.
      * @param cutoff The cutoff; with two cutoffs the weak one.
@@ -569,7 +568,7 @@ public class BinarizeDialog extends JDialog {
         viewer.getView().setCursor(picking ? Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR) : null);
     }
 
-    /** Adds the mean color around the pixel to the colors of the selected pick button. */
+    /** Adds the mean colour around the pixel to the colours of the selected pick button. */
     private void pick(final Point pixel) {
         if(pixel == null || !selected.get(pixel.x, pixel.y)) {
             return;
@@ -633,7 +632,7 @@ public class BinarizeDialog extends JDialog {
 
 
 
-    /** A filled square with a gray border. */
+    /** A filled square with a grey border. */
     private static final class SwatchIcon implements Icon {
 
         private static final int SIZE = 14;

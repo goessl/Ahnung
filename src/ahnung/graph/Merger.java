@@ -13,13 +13,16 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
 
@@ -30,19 +33,21 @@ import java.util.regex.Pattern;
  * <p>Every object starts as its own group. Groups are merged by
  * unification, as with feature structures: all attributes are single valued
  * and missing means unknown, so two groups of the same type are compatible
- * if no attribute has different known text or date values. References
- * are followed: if two persons are the same, their births are the same too,
- * so merging two groups also merges the groups their references point to, and
- * fails if those conflict.</p>
+ * if no attribute has different known values. References are followed: if two
+ * persons are the same, their births are the same too, so merging two groups
+ * also merges the groups their references point to, and fails if those
+ * conflict.</p>
  *
  * <p>Types and attributes are matched by name: the schema's object types only
  * give their order, objects may have any.</p>
  *
  * <p>Automatic merges, repeated until nothing changes:</p>
  * <ul>
- * <li>Candidates are groups of the same type agreeing on at least one known
- *     text or date value of an attribute (empty strings don't count as
- *     agreement).</li>
+ * <li>Candidates are groups of the same type agreeing on at least one
+ *     {@link Attribute#isIdentifying identifying} attribute: they have the same
+ *     value, or refer to the same group, e.g. marriages with the same groom.
+ *     Empty strings and other attributes don't count as agreement, but they
+ *     contradict like all others.</li>
  * <li>They have to be compatible, including everything their references
  *     pull along.</li>
  * <li>Objects of the same evidence are never merged: if the user meant one
@@ -60,6 +65,10 @@ import java.util.regex.Pattern;
  *
  * <p>Strings are compared ignoring case and surrounding/repeated
  * whitespace.</p>
+ *
+ * <p>Every merge is remembered as a {@link Link}. What nearly fits is found
+ * when asked for: {@link KnowledgeGraph#getPossibleMatches}. Notes are never
+ * looked at.</p>
  */
 public final class Merger {
 
@@ -72,7 +81,7 @@ public final class Merger {
     /** State of a union-find root. Immutable, so undoing a union is cheap. */
     private static final class Group {
         final int typeIndex;
-        /** Per attribute of the type: distinct normalized values. */
+        /** Per attribute of the type: distinct normalised values. */
         final String[][] values;
         /** Per attribute of the type: a node of the referenced group, -1 if unknown. */
         final int[] references;
@@ -105,23 +114,68 @@ public final class Merger {
 
 
 
+    /** How {@link #unify} treats what contradicts. */
+    private enum Mode {
+        /** it fails */
+        STRICT,
+        /** it fails, unless the values are similar */
+        SIMILAR,
+        /** both are kept */
+        FORCE
+    }
+
+    /** Two nodes to unify, and why. */
+    private static final class Work {
+        final int a, b;
+        /** The attribute of the groups referring to them, -1 if they are the first two. */
+        final int attribute;
+        /** The groups referring to them, null if they are the first two. */
+        final Group from;
+        final Work cause;
+
+        Work(final int a, final int b, final int attribute, final Group from, final Work cause) {
+            this.a = a;
+            this.b = b;
+            this.attribute = attribute;
+            this.from = from;
+            this.cause = cause;
+        }
+    }
+
+    /** An entity's closest possible matches are listed, more wouldn't help. */
+    public static final int MAX_POSSIBLE = 5;
+
+
+
     private final Schema schema;
     /** The types of the objects, by type index. */
     private final List<String> typeNames = new ArrayList<>();
     /** Per type index: the attributes, the object type's first, then as they appear. */
     private final List<List<String>> attributes = new ArrayList<>();
+    /** Per type index and attribute: whether the same value may make objects the same. */
+    private final boolean[][] identifying;
+    /** Per type index and attribute: whether referring to the same may make objects the same. */
+    private final boolean[][] identifyingReferences;
     private final int evidenceCount;
     private final List<Member> nodes = new ArrayList<>();
     private final Map<InstanceKey, Integer> nodeByKey = new HashMap<>();
     /** Per node and attribute: the referenced node as stated, -1 if none. */
     private final int[][] nodeReferences;
+    /** Per node and attribute: its normalised value, else none. */
+    private final String[][][] nodeValues;
 
     private final int[] parent;
     private final Group[] groups;
     private final ArrayDeque<Undo> trail = new ArrayDeque<>();
 
-    private final List<int[]> same = new ArrayList<>();
+    private final List<Decision> same = new ArrayList<>();
+    /** Per node: the first one of all declared the same as it. */
+    private final int[] declared;
+    /** By {@link #declared}: what differs from a node differs from all declared the same. */
     private final Map<Integer, Set<Integer>> distinct = new HashMap<>();
+    /** Why the groups are what they are. */
+    private final List<Link> links = new ArrayList<>();
+    private final Similarity similarity = new Similarity();
 
 
 
@@ -166,11 +220,27 @@ public final class Merger {
             }
         }
 
+        identifying = new boolean[typeNames.size()][];
+        identifyingReferences = new boolean[typeNames.size()][];
+        for(int t=0; t<identifying.length; ++t) {
+            final Type objectType = schema.getObjectType(typeNames.get(t));
+            identifying[t] = new boolean[attributes.get(t).size()];
+            identifyingReferences[t] = new boolean[attributes.get(t).size()];
+            for(int f=0; f<identifying[t].length; ++f) {
+                final Attribute attribute = objectType!=null
+                        ? objectType.getAttribute(attributes.get(t).get(f)) : null;
+                final boolean reference = attribute!=null && attribute.isReference();
+                identifying[t][f] = attribute==null || reference || attribute.isIdentifying();
+                identifyingReferences[t][f] = reference && attribute.isIdentifying();
+            }
+        }
+
         //initial groups
         final int n = nodes.size();
         parent = new int[n];
         groups = new Group[n];
         nodeReferences = new int[n][];
+        nodeValues = new String[n][][];
         for(int i=0; i<n; ++i) {
             final Member member = nodes.get(i);
             final int typeIndex = nodeTypes.get(i);
@@ -195,26 +265,46 @@ public final class Merger {
             final BitSet evidenceSet = new BitSet();
             evidenceSet.set(nodeEvidence.get(i));
             parent[i] = i;
-            groups[i] = new Group(typeIndex, values, references,
-                    new int[]{i}, evidenceSet);
+            groups[i] = new Group(typeIndex, values, references, new int[]{i}, evidenceSet);
             nodeReferences[i] = references;
+            nodeValues[i] = values;
         }
 
         //decisions about known objects of the same type
+        final List<Decision> different = new ArrayList<>();
         for(final Decision decision : decisions) {
             final Integer a = nodeByKey.get(decision.getFirst());
             final Integer b = nodeByKey.get(decision.getSecond());
-            if(a==null || b==null
-                    || groups[a].typeIndex!=groups[b].typeIndex) {
-                continue;
-            }
-            if(decision.getKind() == Decision.Kind.SAME) {
-                same.add(new int[]{a, b});
-            } else {
-                distinct.computeIfAbsent(a, k -> new HashSet<>()).add(b);
-                distinct.computeIfAbsent(b, k -> new HashSet<>()).add(a);
+            if(a!=null && b!=null && groups[a].typeIndex==groups[b].typeIndex) {
+                (decision.getKind()==Decision.Kind.SAME ? same : different).add(decision);
             }
         }
+        //the result mustn't depend on the order they were made in
+        same.sort(Comparator.comparing((Decision decision) -> nodeByKey.get(decision.getFirst()))
+                .thenComparing(decision -> nodeByKey.get(decision.getSecond())));
+        declared = parent.clone();
+        for(final Decision decision : same) {
+            final int a = declared(nodeByKey.get(decision.getFirst()));
+            final int b = declared(nodeByKey.get(decision.getSecond()));
+            declared[Math.max(a, b)] = Math.min(a, b);
+        }
+        for(int i=0; i<declared.length; ++i) {
+            declared[i] = declared(i);
+        }
+        for(final Decision decision : different) {
+            final int a = declared[nodeByKey.get(decision.getFirst())];
+            final int b = declared[nodeByKey.get(decision.getSecond())];
+            distinct.computeIfAbsent(a, k -> new HashSet<>()).add(b);
+            distinct.computeIfAbsent(b, k -> new HashSet<>()).add(a);
+        }
+    }
+
+    private int declared(final int node) {
+        int first = node;
+        while(declared[first] != first) {
+            first = declared[first];
+        }
+        return first;
     }
 
 
@@ -234,8 +324,9 @@ public final class Merger {
     }
 
     /**
-     * @param value String or LocalDate
+     * @param value String, Long or LocalDate
      * @return comparison key, strings ignore case and whitespace differences
+     *         and numbers are the same as text: 12 is "12"
      */
     static String normalize(final Object value) {
         if(value instanceof String) {
@@ -243,7 +334,7 @@ public final class Merger {
             return "s:" + WHITESPACE.matcher(nfc.trim()).replaceAll(" ")
                                     .toLowerCase(Locale.ROOT);
         }
-        return "d:" + value;
+        return (value instanceof Long ? "s:" : "d:") + value;
     }
 
 
@@ -283,22 +374,7 @@ public final class Merger {
         return result.size()==a.length ? a : result.toArray(new String[result.size()]);
     }
 
-    private boolean violatesDistinct(final Group group, final int otherRoot) {
-        for(final int member : group.members) {
-            final Set<Integer> others = distinct.get(member);
-            if(others != null) {
-                for(final int other : others) {
-                    if(find(other) == otherRoot) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    private boolean compatible(final int a, final Group ga,
-                               final int b, final Group gb) {
+    private boolean compatible(final Group ga, final Group gb) {
         if(ga.evidence.intersects(gb.evidence)) {
             return false;
         }
@@ -308,19 +384,58 @@ public final class Merger {
                 return false;
             }
         }
-        return !areDistinct(a, ga, b, gb);
+        return !areDistinct(ga, gb);
+    }
+
+    /** @return whether they are compatible, or where they aren't the values are similar */
+    private boolean similar(final Group ga, final Group gb) {
+        if(ga.evidence.intersects(gb.evidence)) {
+            return false;
+        }
+        for(int f=0; f<ga.values.length; ++f) {
+            if(ga.values[f].length>0 && gb.values[f].length>0
+                    && !intersects(ga.values[f], gb.values[f])
+                    && !similar(ga.values[f], gb.values[f])) {
+                return false;
+            }
+        }
+        return !areDistinct(ga, gb);
+    }
+
+    private boolean similar(final String[] a, final String[] b) {
+        for(final String x : a) {
+            for(final String y : b) {
+                if(similarity.isSimilar(x, y)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** @return whether a decision keeps them apart */
-    private boolean areDistinct(final int a, final Group ga,
-                                final int b, final Group gb) {
-        return ga.members.length <= gb.members.length
-               ? violatesDistinct(ga, b)
-               : violatesDistinct(gb, a);
+    private boolean areDistinct(final Group a, final Group b) {
+        final int[] fewer = a.members.length <= b.members.length ? a.members : b.members;
+        final int[] more = fewer == a.members ? b.members : a.members;
+        int last = -1;
+        for(final int member : fewer) {
+            final int first = declared[member];
+            final Set<Integer> others = first!=last ? distinct.get(first) : null;
+            last = first;
+            if(others != null) {
+                for(final int other : more) {
+                    if(others.contains(declared[other])) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
+    /** @param cause why they are combined, for the work this adds */
     private static Group combine(final Group ga, final Group gb,
-                                 final ArrayDeque<int[]> work) {
+                                 final ArrayDeque<Work> work, final Work cause) {
         final int attributeCount = ga.values.length;
         final String[][] values = new String[attributeCount][];
         final int[] references = new int[attributeCount];
@@ -332,7 +447,7 @@ public final class Merger {
             } else {
                 references[f] = ra;
                 if(rb >= 0) {
-                    work.push(new int[]{ra, rb}); //same thing, same parts
+                    work.push(new Work(ra, rb, f, ga, cause)); //same thing, same parts
                 }
             }
         }
@@ -346,30 +461,48 @@ public final class Merger {
     /**
      * Unifies two groups and everything their references pull along.
      *
-     * @param force merge even if conflicting; groups pulled along still stay
-     *        apart if of different types or distinct by decision
+     * @param mode {@link Mode#FORCE} merges even if conflicting; groups pulled
+     *        along still stay apart if of different types or distinct by decision
+     * @param note of the decision for {@link Mode#FORCE}, nullable
+     * @param reasons where to add the reasons of the unions, null if they
+     *        don't matter
+     * @param done where to add what was unified, null if it doesn't matter
      * @return whether it succeeded; on failure nothing changed, on success
      *         the changes are on the trail
      */
-    private boolean unify(final int a0, final int b0, final boolean force) {
+    private boolean unify(final int a0, final int b0, final Mode mode, final String note,
+                          final List<Link> reasons, final List<Work> done) {
         final int mark = trail.size();
-        final ArrayDeque<int[]> work = new ArrayDeque<>();
-        work.push(new int[]{a0, b0});
+        final boolean force = mode == Mode.FORCE;
+        final ArrayDeque<Work> work = new ArrayDeque<>();
+        work.push(new Work(a0, b0, -1, null, null));
         boolean seed = true;
         while(!work.isEmpty()) {
-            final int[] pair = work.pop();
-            int a = find(pair[0]), b = find(pair[1]);
+            final Work pair = work.pop();
+            int a = find(pair.a), b = find(pair.b);
+            if(done != null) {
+                done.add(pair);
+            }
             if(a == b) {
                 continue;
             }
             Group ga = groups[a], gb = groups[b];
             final boolean sameType = ga.typeIndex == gb.typeIndex;
-            if(force && !seed && (!sameType || areDistinct(a, ga, b, gb))) {
+            if(force && !seed && (!sameType || areDistinct(ga, gb))) {
                 continue; //stays apart, the entity shows both references
             }
-            if(!sameType || (!force && !compatible(a, ga, b, gb))) {
+            if(!sameType || mode==Mode.STRICT && !compatible(ga, gb)
+                    || mode==Mode.SIMILAR && !similar(ga, gb)) {
                 rollback(mark);
                 return false;
+            }
+            if(reasons != null) {
+                reasons.add(seed ? force ? new Link(Link.Reason.DECISION, nodes.get(a0), nodes.get(b0),
+                                                    Collections.<String>emptyList(), null, note)
+                                         : agreement(ga, gb)
+                                 : new Link(Link.Reason.REFERENCE, nodes.get(pair.a), nodes.get(pair.b),
+                                            Collections.singletonList(attributeOf(pair)),
+                                            nodes.get(referring(pair)), null));
             }
             seed = false;
             if(ga.members.length < gb.members.length) { //union by size
@@ -381,11 +514,73 @@ public final class Merger {
                 gb = tg;
             }
             trail.push(new Undo(a, ga, b, gb));
-            groups[a] = combine(ga, gb, work);
+            groups[a] = combine(ga, gb, work, pair);
             groups[b] = null;
             parent[b] = a;
         }
         return true;
+    }
+
+    private String attributeOf(final Work pair) {
+        return attributes.get(pair.from.typeIndex).get(pair.attribute);
+    }
+
+    /** @return the node referring to the first one */
+    private int referring(final Work pair) {
+        for(final int member : pair.from.members) {
+            if(nodeReferences[member][pair.attribute] == pair.a) {
+                return member;
+            }
+        }
+        throw new IllegalStateException("Nothing refers to " + nodes.get(pair.a));
+    }
+
+    /** @return the two objects of the groups agreeing on most, and on what */
+    private Link agreement(final Group ga, final Group gb) {
+        final int type = ga.typeIndex, count = identifying[type].length;
+        int bestA = -1, bestB = -1, most = 0;
+        for(final int a : ga.members) {
+            for(final int b : gb.members) {
+                int agreeing = 0;
+                for(int f=0; f<count; ++f) {
+                    agreeing += agree(a, b, type, f) ? 1 : 0;
+                }
+                if(agreeing > most) {
+                    most = agreeing;
+                    bestA = a;
+                    bestB = b;
+                }
+            }
+        }
+        final List<String> names = new ArrayList<>();
+        for(int f=0; f<count; ++f) {
+            if(agree(bestA, bestB, type, f)) {
+                names.add(attributes.get(type).get(f));
+            }
+        }
+        return new Link(Link.Reason.VALUES, nodes.get(bestA), nodes.get(bestB), names, null, null);
+    }
+
+    /** @return whether both nodes state the same, and it identifies */
+    private boolean agree(final int a, final int b, final int type, final int attribute) {
+        final String[] x = nodeValues[a][attribute], y = nodeValues[b][attribute];
+        final int target = nodeReferences[a][attribute], other = nodeReferences[b][attribute];
+        return identifying[type][attribute] && x.length>0 && y.length>0
+                       && x[0].equals(y[0]) && !x[0].equals(EMPTY_STRING_KEY)
+                || identifyingReferences[type][attribute] && target>=0 && other>=0 && find(target)==find(other);
+    }
+
+    /** @return what may make the group the same as others having it too: its value, or what it refers to */
+    private List<String> keys(final Group group, final int attribute) {
+        final List<String> keys = new ArrayList<>();
+        if(identifying[group.typeIndex][attribute]) {
+            keys.addAll(Arrays.asList(group.values[attribute]));
+            keys.remove(EMPTY_STRING_KEY);
+        }
+        if(identifyingReferences[group.typeIndex][attribute] && group.references[attribute]>=0) {
+            keys.add("r:" + find(group.references[attribute]));
+        }
+        return keys;
     }
 
     private void rollback(final int mark) {
@@ -399,13 +594,19 @@ public final class Merger {
 
     private boolean tentative(final int a, final int b) {
         final int mark = trail.size();
-        final boolean ok = unify(a, b, false);
+        final boolean ok = unify(a, b, Mode.STRICT, null, null, null);
         rollback(mark);
         return ok;
     }
 
-    private boolean commit(final int a, final int b, final boolean force) {
-        final boolean ok = unify(a, b, force);
+    /** @param decision to merge whatever conflicts, null to merge only what fits */
+    private boolean commit(final int a, final int b, final Decision decision) {
+        final List<Link> reasons = new ArrayList<>();
+        final boolean ok = unify(a, b, decision!=null ? Mode.FORCE : Mode.STRICT,
+                                 decision!=null ? decision.getNote() : null, reasons, null);
+        if(ok) {
+            links.addAll(reasons);
+        }
         trail.clear();
         return ok;
     }
@@ -413,8 +614,8 @@ public final class Merger {
 
 
     private void run() {
-        for(final int[] pair : same) {
-            commit(pair[0], pair[1], true);
+        for(final Decision decision : same) {
+            commit(nodeByKey.get(decision.getFirst()), nodeByKey.get(decision.getSecond()), decision);
         }
         while(autoMergeRound()) {
             //until nothing changes
@@ -537,7 +738,7 @@ public final class Merger {
     }
 
     private boolean autoMergeRound() {
-        //roots by shared values
+        //roots by what they share
         final Map<String, List<Integer>> index = new LinkedHashMap<>();
         for(int i=0; i<parent.length; ++i) {
             if(parent[i] != i) {
@@ -545,12 +746,9 @@ public final class Merger {
             }
             final Group group = groups[i];
             for(int f=0; f<group.values.length; ++f) {
-                for(final String value : group.values[f]) {
-                    if(!value.equals(EMPTY_STRING_KEY)) {
-                        index.computeIfAbsent(
-                                group.typeIndex + "\u0000" + f + "\u0000" + value,
-                                k -> new ArrayList<>()).add(i);
-                    }
+                for(final String key : keys(group, f)) {
+                    index.computeIfAbsent(group.typeIndex + "\u0000" + f + "\u0000" + key,
+                            k -> new ArrayList<>()).add(i);
                 }
             }
         }
@@ -561,7 +759,7 @@ public final class Merger {
         final Map<Integer, List<Integer>> neighbours = new LinkedHashMap<>();
         final PairTest test = (a, b) -> {
             //only pairs whose own values fit are remembered
-            if(!compatible(a, groups[a], b, groups[b])) {
+            if(!compatible(groups[a], groups[b])) {
                 return;
             }
             final long id = pairId(a, b);
@@ -603,7 +801,7 @@ public final class Merger {
                         final long id = pairId(x, y);
                         Boolean ok = tested.get(id);
                         if(ok == null) {
-                            ok = compatible(x, groups[x], y, groups[y]) && tentative(x, y);
+                            ok = compatible(groups[x], groups[y]) && tentative(x, y);
                             tested.put(id, ok);
                         }
                         if(!ok) {
@@ -627,10 +825,175 @@ public final class Merger {
         for(final int[] pair : candidates) {
             if(!ambiguous.contains(pair[0]) && !ambiguous.contains(pair[1])
                     && find(pair[0])!=find(pair[1])) {
-                merged |= commit(pair[0], pair[1], false);
+                merged |= commit(pair[0], pair[1], null);
             }
         }
         return merged;
+    }
+
+
+
+    /**
+     * Finds the entities that may be the same: like merging, but values may be
+     * similar instead of equal, and ambiguity is for the user to resolve.
+     *
+     * @param entities the entities by root
+     * @return the closest ones first
+     */
+    private List<PossibleMatch> findPossible(final Map<Integer, Entity> entities) {
+        final PairResults tested = new PairResults();
+        final List<PossibleMatch> found = new ArrayList<>();
+        final PairTest test = (a, b) -> {
+            if(!similar(groups[a], groups[b])) {
+                return; //most of them
+            }
+            final long id = pairId(a, b);
+            if(tested.get(id) != null) {
+                return;
+            }
+            final List<Work> done = new ArrayList<>();
+            final int mark = trail.size();
+            final boolean ok = unify(Math.min(a, b), Math.max(a, b), Mode.SIMILAR, null, null, done);
+            rollback(mark);
+            tested.put(id, ok);
+            final PossibleMatch match = ok ? compare(done, entities) : null;
+            if(match != null) {
+                found.add(match);
+            }
+        };
+
+        //roots by type, attribute and value
+        final Map<String, Map<String, List<Integer>>> index = new LinkedHashMap<>();
+        for(int i=0; i<parent.length; ++i) {
+            if(parent[i] != i) {
+                continue;
+            }
+            for(int f=0; f<groups[i].values.length; ++f) {
+                for(final String key : keys(groups[i], f)) {
+                    index.computeIfAbsent(groups[i].typeIndex + "\u0000" + f, k -> new LinkedHashMap<>())
+                         .computeIfAbsent(key, k -> new ArrayList<>()).add(i);
+                }
+            }
+        }
+        for(final Map<String, List<Integer>> byValue : index.values()) {
+            final Map<String, List<String>> byKey = new HashMap<>();
+            for(final Map.Entry<String, List<Integer>> entry : byValue.entrySet()) {
+                final String value = entry.getKey();
+                final List<Integer> bucket = entry.getValue();
+                for(int i=0; i<bucket.size(); ++i) {
+                    for(int j=i+1; j<bucket.size(); ++j) {
+                        test.test(bucket.get(i), bucket.get(j));
+                    }
+                }
+                if(!Similarity.isText(value)) {
+                    continue; //of days near each other there are many, and references are the same or not
+                }
+                final Set<String> others = new LinkedHashSet<>();
+                for(final String key : similarity.keys(value)) {
+                    final List<String> sharing = byKey.computeIfAbsent(key, k -> new ArrayList<>());
+                    others.addAll(sharing);
+                    sharing.add(value);
+                }
+                for(final String other : others) {
+                    if(similarity.isSimilar(value, other)) {
+                        for(final int a : byValue.get(other)) {
+                            for(final int b : bucket) {
+                                if(a != b) {
+                                    test.test(a, b);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return closest(found);
+    }
+
+    /**
+     * @param done what would be unified: the two objects and what they refer to
+     * @return what agrees and what differs, null if too little speaks for it
+     */
+    private PossibleMatch compare(final List<Work> done, final Map<Integer, Entity> entities) {
+        final List<String> agreeing = new ArrayList<>(), differing = new ArrayList<>();
+        int score = 0, support = 0;
+        for(final Work pair : done) {
+            final StringBuilder path = new StringBuilder();
+            for(Work w=pair; w.cause!=null; w=w.cause) {
+                path.insert(0, attributeOf(w) + ".");
+            }
+            final Entity first = entities.get(find(pair.a)), second = entities.get(find(pair.b));
+            if(first == second) { //they refer to the same already
+                path.setLength(path.length() - 1);
+                agreeing.add(path + " " + first.getLabel());
+                score += 4;
+                ++support;
+                continue;
+            }
+            final int type = groups[find(pair.a)].typeIndex;
+            for(int f=0; f<identifying[type].length; ++f) {
+                final String name = attributes.get(type).get(f);
+                final List<StatedValue> x = first.getValues(name), y = second.getValues(name);
+                if(x.isEmpty() || y.isEmpty()) {
+                    continue;
+                }
+                final StatedValue common = common(x, y);
+                if(common != null) {
+                    agreeing.add(path + name + " " + common);
+                    score += identifying[type][f] ? 4 : 1;
+                    support += identifying[type][f] ? 1 : 0;
+                } else {
+                    differing.add(path + name + ": " + join(x) + " / " + join(y));
+                    final String nx = normalize(x.get(0).getValue()), ny = normalize(y.get(0).getValue());
+                    score += Similarity.isText(nx) && Similarity.isText(ny)
+                             ? similarity.fold(nx).equals(similarity.fold(ny)) ? 3 : 2 : 1;
+                }
+            }
+        }
+        return differing.size() > support + 1 ? null : new PossibleMatch(
+                entities.get(find(done.get(0).a)), entities.get(find(done.get(0).b)), agreeing, differing, score);
+    }
+
+    /** @return the value both have, null if none */
+    private static StatedValue common(final List<StatedValue> a, final List<StatedValue> b) {
+        for(final StatedValue x : a) {
+            for(final StatedValue y : b) {
+                if(normalize(x.getValue()).equals(normalize(y.getValue()))) {
+                    return y;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String join(final List<StatedValue> values) {
+        final StringJoiner joiner = new StringJoiner("|");
+        values.forEach(value -> joiner.add(value.toString()));
+        return joiner.toString();
+    }
+
+    /**
+     * @return the matches that are among the closest {@link #MAX_POSSIBLE} of
+     *         both entities, the closest first: "Johann" fits a hundred
+     *         persons, listing them all would help nobody
+     */
+    private static List<PossibleMatch> closest(final List<PossibleMatch> matches) {
+        final List<PossibleMatch> sorted = new ArrayList<>(matches);
+        sorted.sort((p, q) -> Integer.compare(q.getScore(), p.getScore()));
+        final Map<Entity, List<PossibleMatch>> byEntity = new HashMap<>();
+        for(final PossibleMatch match : sorted) {
+            byEntity.computeIfAbsent(match.getFirst(), k -> new ArrayList<>()).add(match);
+            byEntity.computeIfAbsent(match.getSecond(), k -> new ArrayList<>()).add(match);
+        }
+        final Set<PossibleMatch> dropped = new HashSet<>();
+        for(final List<PossibleMatch> list : byEntity.values()) {
+            if(list.size() > MAX_POSSIBLE) {
+                final int limit = list.get(MAX_POSSIBLE).getScore();
+                list.stream().filter(match -> match.getScore() <= limit).forEach(dropped::add);
+            }
+        }
+        sorted.removeAll(dropped);
+        return sorted;
     }
 
 
@@ -639,6 +1002,12 @@ public final class Merger {
         final Map<Integer, List<Integer>> byRoot = new LinkedHashMap<>();
         for(int i=0; i<parent.length; ++i) {
             byRoot.computeIfAbsent(find(i), k -> new ArrayList<>()).add(i);
+        }
+
+        final Map<Integer, List<Link>> linksByRoot = new HashMap<>();
+        for(final Link link : links) {
+            linksByRoot.computeIfAbsent(find(nodeByKey.get(link.getFirst().getKey())),
+                    k -> new ArrayList<>()).add(link);
         }
 
         final Map<Integer, Entity> entities = new LinkedHashMap<>();
@@ -666,8 +1035,7 @@ public final class Merger {
                     shown |= value != null;
                     if(value!=null && !(value instanceof Reference)) {
                         distinctValues.computeIfAbsent(normalize(value),
-                                k -> new StatedValue(value))
-                                .addEvidence(member.getEvidence());
+                                k -> new StatedValue(value)).add(member);
                     }
                 }
                 index[f] = shown ? names.size() : -1;
@@ -676,7 +1044,8 @@ public final class Merger {
                     values.add(new ArrayList<>(distinctValues.values()));
                 }
             }
-            entities.put(entry.getKey(), new Entity(typeName, names, members, values));
+            entities.put(entry.getKey(), new Entity(typeName, names, members, values,
+                    linksByRoot.getOrDefault(entry.getKey(), Collections.<Link>emptyList())));
             entityAttributes.put(entry.getKey(), index);
         }
 
@@ -696,6 +1065,6 @@ public final class Merger {
         }
 
         return new KnowledgeGraph(new ArrayList<>(entities.values()),
-                nodes.size(), evidenceCount);
+                nodes.size(), evidenceCount, () -> findPossible(entities));
     }
 }

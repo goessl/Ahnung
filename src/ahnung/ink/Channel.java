@@ -4,7 +4,7 @@ import java.awt.Color;
 
 
 
-/** A value in [0, 255] per pixel, derived from its ARGB color. */
+/** A value in [0, 255] per pixel, derived from its ARGB colour. */
 public enum Channel implements ValueSource {
 
     /** Perceived brightness, Rec. 601 weights (0.299 R + 0.587 G + 0.114 B). */
@@ -45,7 +45,7 @@ public enum Channel implements ValueSource {
         this.color = color;
     }
 
-    /** @return The channel's value of the color, in [0, 255]. */
+    /** @return The channel's value of the colour, in [0, 255]. */
     @Override
     public abstract int value(int argb);
 

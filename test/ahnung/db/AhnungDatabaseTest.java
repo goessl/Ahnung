@@ -30,7 +30,10 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import java.io.File;
 import static org.junit.Assert.*;
 
 
@@ -77,6 +80,9 @@ public class AhnungDatabaseTest {
             return result.getInt(1);
         }
     }
+
+    @Rule
+    public final TemporaryFolder temporary = new TemporaryFolder();
 
     @Before
     public void setUp() throws SQLException {
@@ -207,6 +213,22 @@ public class AhnungDatabaseTest {
             final Evidence loaded = database.load().getEvidence().get(0);
             assertEquals(date, loaded.getValues().get("written"));
             assertEquals(date, loaded.getSnippet().getInstance(1).get("timestamp"));
+            database.remove(Collections.singletonList(stored), Collections.<Evidence>emptyList());
+        }
+    }
+
+    @Test
+    public void numbersAreStoredAsEntered() throws SQLException {
+        for(final long number : new long[]{Long.MIN_VALUE, -1, 0, 1820, Long.MAX_VALUE}) {
+            final Evidence stored = database.insert(certificate().withType(null, values("page", number, "book", "7"))
+                    .withSnippet(new Snippet(Arrays.asList(
+                            new Instance(1, "Person", values("name", "12", "age", number, "house", new Reference(2))),
+                            new Instance(2, "House", values("number", number))))), 0);
+            final Evidence loaded = database.load().getEvidence().get(0);
+            assertEquals(stored, loaded);
+            assertEquals(number, loaded.getValues().get("page"));
+            assertEquals(number, loaded.getSnippet().getInstance(1).get("age"));
+            assertEquals("text stays text", "12", loaded.getSnippet().getInstance(1).get("name"));
             database.remove(Collections.singletonList(stored), Collections.<Evidence>emptyList());
         }
     }
@@ -350,20 +372,25 @@ public class AhnungDatabaseTest {
     public void constraintsKeepValuesSound() throws SQLException {
         final Evidence stored = database.insert(certificate(), 0);
         final String value = "INSERT INTO instance_value"
-                + " (evidence, instance, attribute, ordinal, text_value, date_value, reference) VALUES (";
+                + " (evidence, instance, attribute, ordinal, text_value, number_value, date_value, reference) VALUES (";
         final List<String> invalid = Arrays.asList(
                 //two values at once
-                value + stored.getId() + ", 7, 'x', 0, 'a', DATE '2000-01-01', NULL)",
+                value + stored.getId() + ", 7, 'x', 0, 'a', NULL, DATE '2000-01-01', NULL)",
+                value + stored.getId() + ", 7, 'x', 0, 'a', 1, NULL, NULL)",
+                value + stored.getId() + ", 7, 'x', 0, NULL, 1, DATE '2000-01-01', NULL)",
+                value + stored.getId() + ", 7, 'x', 0, NULL, 1, NULL, 7)",
                 //no value
-                value + stored.getId() + ", 7, 'x', 0, NULL, NULL, NULL)",
+                value + stored.getId() + ", 7, 'x', 0, NULL, NULL, NULL, NULL)",
                 //reference into another evidence's objects
-                value + stored.getId() + ", 7, 'x', 0, NULL, NULL, 2)",
+                value + stored.getId() + ", 7, 'x', 0, NULL, NULL, NULL, 2)",
                 //second schema row
                 "INSERT INTO ahnung_schema VALUES (1, '', 'type X { }')",
                 //evidence value of no evidence, with two values, without value
-                "INSERT INTO evidence_value VALUES (999, 'page', '1', NULL)",
-                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', '1', DATE '2000-01-01')",
-                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', NULL, NULL)");
+                "INSERT INTO evidence_value VALUES (999, 'page', '1', NULL, NULL)",
+                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', '1', NULL, DATE '2000-01-01')",
+                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', '1', 1, NULL)",
+                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', NULL, 1, DATE '2000-01-01')",
+                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', NULL, NULL, NULL)");
         for(final String sql : invalid) {
             try {
                 execute(sql);
@@ -377,7 +404,7 @@ public class AhnungDatabaseTest {
     @Test
     public void objectsOfAnyTypeWithAnyAttributes() throws SQLException {
         final Evidence stored = database.insert(certificate(), 0);
-        execute("INSERT INTO instance VALUES (" + stored.getId() + ", 8, 3, 'Dragon')");
+        execute("INSERT INTO instance (evidence, id, ordinal, type_name) VALUES (" + stored.getId() + ", 8, 3, 'Dragon')");
         execute("INSERT INTO instance_value (evidence, instance, attribute, ordinal, text_value) VALUES ("
                 + stored.getId() + ", 7, 'population', 1, '300000')");
         final AhnungDatabase.Content content = database.load();
@@ -432,6 +459,11 @@ public class AhnungDatabaseTest {
         database.changeDecisions(Collections.singletonList(distinct), Collections.singletonList(same7));
         assertEquals(Arrays.asList(same, same7), database.load().getDecisions());
         assertEquals(2, count("decision"));
+
+        final Decision noted = same.withNote("Both were weavers.\nSee the marriage");
+        assertNotEquals(same, noted);
+        database.changeDecisions(Collections.singletonList(same), Collections.singletonList(noted));
+        assertEquals(Arrays.asList(noted, same7), database.load().getDecisions());
     }
 
     @Test
@@ -449,8 +481,8 @@ public class AhnungDatabaseTest {
         }
         assertEquals(0, count("decision"));
         for(final String sql : Arrays.asList(
-                "INSERT INTO decision VALUES ('maybe', " + a.getId() + ", 3, " + b.getId() + ", 3)",
-                "INSERT INTO decision VALUES ('same', " + a.getId() + ", 3, " + a.getId() + ", 3)")) {
+                "INSERT INTO decision VALUES ('maybe', " + a.getId() + ", 3, " + b.getId() + ", 3, NULL)",
+                "INSERT INTO decision VALUES ('same', " + a.getId() + ", 3, " + a.getId() + ", 3, NULL)")) {
             try {
                 execute(sql);
                 fail(sql);
@@ -514,9 +546,9 @@ public class AhnungDatabaseTest {
     public void decisionsAboutObjectsOfAnyType() throws SQLException {
         final Evidence a = database.insert(certificate(), 0);
         final Evidence b = database.insert(certificate(), 1);
-        execute("INSERT INTO instance VALUES (" + a.getId() + ", 8, 3, 'Dragon')");
-        execute("INSERT INTO instance VALUES (" + b.getId() + ", 8, 3, 'Dragon')");
-        execute("INSERT INTO decision VALUES ('same', " + a.getId() + ", 8, " + b.getId() + ", 8)");
+        execute("INSERT INTO instance (evidence, id, ordinal, type_name) VALUES (" + a.getId() + ", 8, 3, 'Dragon')");
+        execute("INSERT INTO instance (evidence, id, ordinal, type_name) VALUES (" + b.getId() + ", 8, 3, 'Dragon')");
+        execute("INSERT INTO decision VALUES ('same', " + a.getId() + ", 8, " + b.getId() + ", 8, NULL)");
         final AhnungDatabase.Content content = database.load();
         assertEquals(Collections.singletonList(decision(Decision.Kind.SAME, a, 8, b, 8)),
                 content.getDecisions());
@@ -524,10 +556,49 @@ public class AhnungDatabaseTest {
     }
 
     @Test
-    public void shutdownIsAddedForInProcessDatabases() {
-        assertEquals("jdbc:hsqldb:file:x;shutdown=true", AhnungDatabase.withShutdown("jdbc:hsqldb:file:x"));
-        assertEquals("jdbc:hsqldb:mem:x;shutdown=false", AhnungDatabase.withShutdown("jdbc:hsqldb:mem:x;shutdown=false"));
-        assertEquals("jdbc:hsqldb:hsql://host/db", AhnungDatabase.withShutdown("jdbc:hsqldb:hsql://host/db"));
+    public void aNewDatabaseIsStoredInItsOwnFolder() throws Exception {
+        final File folder = new File(temporary.getRoot(), "St. Georgen & Söhne");
+        final DatabaseFiles files = DatabaseFiles.inNewFolder(folder);
+        try(final AhnungDatabase created = AhnungDatabase.create(files)) {
+            assertEquals("St. Georgen & Söhne", created.getName());
+            created.insert(certificate(), 0);
+        }
+        assertArrayEquals("nothing beside it", new String[]{folder.getName()}, temporary.getRoot().list());
+        for(final String name : folder.list()) {
+            assertTrue(name, name.startsWith("St. Georgen & Söhne."));
+        }
+        assertEquals(files, DatabaseFiles.find(folder));
+        try(final AhnungDatabase opened = AhnungDatabase.open(DatabaseFiles.find(folder))) {
+            assertEquals(1, opened.load().getEvidence().size());
+        }
+        try {
+            AhnungDatabase.create(files);
+            fail("exists");
+        } catch(final IOException ex) {
+            assertTrue(ex.getMessage(), ex.getMessage().contains(folder.getPath()));
+        }
+    }
+
+    @Test
+    public void openingDoesntCreateAnything() throws Exception {
+        final File folder = temporary.newFolder("empty");
+        try {
+            AhnungDatabase.open(DatabaseFiles.inNewFolder(folder));
+            fail();
+        } catch(final SQLException ex) {
+            assertEquals(0, folder.list().length);
+        }
+    }
+
+    @Test
+    public void unusablePathsAreRefused() throws Exception {
+        final File folder = new File(temporary.getRoot(), "Huber;Moser");
+        try {
+            AhnungDatabase.create(DatabaseFiles.inNewFolder(folder));
+            fail();
+        } catch(final IOException ex) {
+            assertFalse(folder.exists());
+        }
     }
 
     /** The certificate with the ink of Paul's forename and of the place. */
@@ -594,5 +665,27 @@ public class AhnungDatabaseTest {
         } catch(final SQLException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("ink of"));
         }
+    }
+
+    @Test
+    public void notesAreStored() throws SQLException {
+        final Evidence plain = certificate();
+        final List<Instance> instances = new ArrayList<>(plain.getSnippet().getInstances());
+        final Instance person = instances.get(0);
+        instances.set(0, new Instance(person.getId(), person.getType(), person.getValues(), person.getInk(),
+                "Two lines\nof \"any\" text"));
+        final Evidence noted = plain.withNote("torn at the corner").withSnippet(new Snippet(instances));
+
+        final Evidence stored = database.insert(noted, 0);
+        Evidence loaded = database.load().getEvidence().get(0);
+        assertEquals(stored, loaded);
+        assertEquals("torn at the corner", loaded.getNote());
+        assertEquals("Two lines\nof \"any\" text", loaded.getSnippet().getInstances().get(0).getNote());
+
+        loaded = database.update(stored, stored.withNote(null).withSnippet(plain.getSnippet()), NONE);
+        assertNull(loaded.getNote());
+        assertEquals(loaded, database.load().getEvidence().get(0));
+        assertEquals(0, count("evidence WHERE note IS NOT NULL"));
+        assertEquals(0, count("instance WHERE note IS NOT NULL"));
     }
 }

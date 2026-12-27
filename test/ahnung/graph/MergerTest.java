@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import org.junit.Test;
@@ -22,6 +23,8 @@ import static org.junit.Assert.*;
 
 
 public class MergerTest {
+
+    private static final List<Decision> NONE = Collections.<Decision>emptyList();
 
     private static final Schema SCHEMA;
     static {
@@ -428,7 +431,7 @@ public class MergerTest {
                 keys.add(member.getKey());
             }
         }
-        final KnowledgeGraph merged = merge(GraphPanel.same(keys), evidence);
+        final KnowledgeGraph merged = merge(GraphPanel.same(keys, null, NONE), evidence);
         assertEquals(1, merged.getEntities().size());
         assertEquals(4, merged.getEntities().get(0).getMembers().size());
     }
@@ -440,11 +443,21 @@ public class MergerTest {
             evidence("b", object(1, "Person", "forename", "Johann", "surname", "Huber")),
             evidence("c", object(1, "Person", "forename", "Josef", "surname", "Huber"))};
         final InstanceKey a = new InstanceKey("a", 1);
-        final List<Decision> same = GraphPanel.same(Arrays.asList(a, new InstanceKey("b", 1), new InstanceKey("c", 1)));
+        final List<Decision> same = GraphPanel.same(Arrays.asList(a, new InstanceKey("b", 1), new InstanceKey("c", 1)),
+                "written together", NONE);
         final Entity all = entity(merge(same, evidence), "a", 1);
         assertEquals(3, all.getMembers().size());
+        for(final Link link : all.getLinks()) {
+            assertEquals("written together", link.getNote());
+        }
 
-        final List<Decision> decisions = new ArrayList<>(GraphPanel.separate(all, Collections.singleton(a), same));
+        final List<Decision> decisions = new ArrayList<>(
+                GraphPanel.separate(all, Collections.singleton(a), "another one", same));
+        assertEquals(3, decisions.size());
+        for(final Decision decision : decisions) { //the others keep the note they had by way of the first
+            assertEquals(decision.getKind()==Decision.Kind.SAME ? "written together" : "another one",
+                    decision.getNote());
+        }
         for(final Decision old : same) { //as the project replaces them
             if(decisions.stream().noneMatch(old::isAboutSamePair)) {
                 decisions.add(old);
@@ -457,8 +470,86 @@ public class MergerTest {
         //merged automatically: nothing more than what was chosen
         final Entity automatic = entity(merge(evidence[0],
                 evidence("e", object(1, "Person", "forename", "Hans", "surname", "Huber"))), "a", 1);
-        assertEquals(1, GraphPanel.separate(automatic, Collections.singleton(a),
+        assertEquals(1, GraphPanel.separate(automatic, Collections.singleton(a), null,
                 Collections.<Decision>emptyList()).size());
+    }
+
+    @Test
+    public void whatIsSeparatedTogetherStaysTogether() {
+        final Evidence[] evidence = {evidence("a", object(1, "Person", "forename", "Hans")),
+            evidence("b", object(1, "Person", "forename", "Johann")),
+            evidence("c", object(1, "Person", "forename", "Josef")),
+            evidence("d", object(1, "Person", "forename", "Sepp"))};
+        final InstanceKey a = new InstanceKey("a", 1), b = new InstanceKey("b", 1),
+                c = new InstanceKey("c", 1), d = new InstanceKey("d", 1);
+        final List<Decision> decisions = new ArrayList<>(GraphPanel.same(Arrays.asList(a, b, c, d), null, NONE));
+        final List<Decision> added = GraphPanel.separate(entity(merge(decisions, evidence), "a", 1),
+                new LinkedHashSet<>(Arrays.asList(c, d)), null, decisions);
+        decisions.removeIf(old -> added.stream().anyMatch(old::isAboutSamePair)); //as the project replaces them
+        decisions.addAll(added);
+        final KnowledgeGraph graph = merge(decisions, evidence);
+        assertEquals(2, graph.getEntities().size());
+        assertSame(entity(graph, "a", 1), entity(graph, "b", 1));
+        assertSame(entity(graph, "c", 1), entity(graph, "d", 1));
+    }
+
+    /** Declaring the sons the same makes their fathers the same: not if one is known to differ. */
+    @Test
+    public void theOrderOfDecisionsDoesNotMatter() {
+        final Evidence[] evidence = {
+            evidence("a", object(1, "Person", "forename", "Paul", "father", ref(2)),
+                    object(2, "Person", "forename", "Johann", "surname", "Huber")),
+            evidence("b", object(1, "Person", "forename", "Paulus", "father", ref(2)),
+                    object(2, "Person", "forename", "Johannes", "surname", "Hueber")),
+            evidence("c", object(1, "Person", "forename", "Johanes", "surname", "Hueber"))};
+        final InstanceKey johann = new InstanceKey("a", 2), johannes = new InstanceKey("b", 2),
+                johanes = new InstanceKey("c", 1);
+        final Decision[] decisions = {new Decision(Decision.Kind.DISTINCT, johannes, johanes),
+            new Decision(Decision.Kind.SAME, johann, johanes),
+            new Decision(Decision.Kind.SAME, new InstanceKey("a", 1), new InstanceKey("b", 1))};
+        for(final int[] order : new int[][]{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}) {
+            final KnowledgeGraph graph = merge(Arrays.asList(
+                    decisions[order[0]], decisions[order[1]], decisions[order[2]]), evidence);
+            assertSame(entity(graph, "a", 1), entity(graph, "b", 1));
+            assertSame(entity(graph, "a", 2), entity(graph, "c", 1));
+            assertNotSame(entity(graph, "a", 2), entity(graph, "b", 2));
+        }
+    }
+
+    @Test
+    public void separatingTellsWhatIsTakenBack() {
+        final Evidence[] evidence = {evidence("a", object(1, "Person", "surname", "Huber")),
+            evidence("b", object(1, "Person", "surname", "Huber")), evidence("c", object(1, "Person", "surname", "Moser"))};
+        final InstanceKey a = new InstanceKey("a", 1), c = new InstanceKey("c", 1);
+        assertFalse(texts(new SeparatePanel(SCHEMA, entity(merge(evidence), "a", 1))).contains("You decided before"));
+        final String without = texts(new SeparatePanel(SCHEMA, entity(merge(
+                GraphPanel.same(Arrays.asList(a, c), null, NONE), evidence), "a", 1)));
+        assertTrue(without, without.contains("for those you separate.</html>"));
+        final String with = texts(new SeparatePanel(SCHEMA, entity(merge(
+                GraphPanel.same(Arrays.asList(a, c), "his second name", NONE), evidence), "a", 1)));
+        assertTrue(with, with.contains("for those you separate:<br>• his second name"));
+    }
+
+    private static String texts(final java.awt.Container container) {
+        final StringBuilder texts = new StringBuilder();
+        for(final java.awt.Component component : container.getComponents()) {
+            if(component instanceof javax.swing.JLabel) {
+                texts.append(((javax.swing.JLabel)component).getText()).append('\n');
+            } else if(component instanceof java.awt.Container) {
+                texts.append(texts((java.awt.Container)component));
+            }
+        }
+        return texts.toString();
+    }
+
+    @Test
+    public void earlierDecisionsKeepTheirNote() {
+        final InstanceKey a = new InstanceKey("a", 1), b = new InstanceKey("b", 1), c = new InstanceKey("c", 1);
+        final List<Decision> first = GraphPanel.same(Arrays.asList(a, b), "same house", NONE);
+        final List<Decision> second = GraphPanel.same(Arrays.asList(a, b, c), "same trade", first);
+        assertEquals(Arrays.asList(new Decision(Decision.Kind.SAME, a, b, "same house"),
+                new Decision(Decision.Kind.SAME, a, c, "same trade")), second);
+        assertNull(GraphPanel.same(Arrays.asList(a, b), null, NONE).get(0).getNote());
     }
 
     @Test
@@ -468,7 +559,7 @@ public class MergerTest {
         final Evidence b = evidence("b", object(1, "Person", "forename", "Johann", "home", ref(2)),
                 object(2, "Residence", "name", "Graz"));
         final KnowledgeGraph graph = merge(
-                GraphPanel.same(Arrays.asList(new InstanceKey("a", 1), new InstanceKey("b", 1))), a, b);
+                GraphPanel.same(Arrays.asList(new InstanceKey("a", 1), new InstanceKey("b", 1)), null, NONE), a, b);
         final Entity person = entity(graph, "a", 1);
         assertSame(person, entity(graph, "b", 1));
         final int home = person.indexOf("home");
@@ -476,5 +567,215 @@ public class MergerTest {
         assertEquals(2, person.getReferences(home).size());
         assertEquals(Arrays.asList(a), person.getReferenceEvidence(home, entity(graph, "a", 2)));
         assertEquals(Arrays.asList(b), person.getReferenceEvidence(home, entity(graph, "b", 2)));
+    }
+
+    @Test
+    public void whatDoesntIdentifyMergesNothingButContradicts() throws SchemaException {
+        final Schema schema = Schema.parse("type Person { Text name, Text~ religion }");
+        final Evidence rk = evidence("a", object(1, "Person", "religion", "rk"));
+        assertEquals(2, Merger.merge(schema, Arrays.asList(rk, evidence("b", object(1, "Person", "religion", "rk"))),
+                Collections.<Decision>emptyList()).getEntities().size());
+
+        final Evidence paul = evidence("c", object(1, "Person", "name", "Paul", "religion", "rk"));
+        assertEquals(1, Merger.merge(schema, Arrays.asList(paul,
+                evidence("d", object(1, "Person", "name", "Paul", "religion", "RK"))),
+                Collections.<Decision>emptyList()).getEntities().size());
+        assertEquals(2, Merger.merge(schema, Arrays.asList(paul,
+                evidence("d", object(1, "Person", "name", "Paul", "religion", "ev"))),
+                Collections.<Decision>emptyList()).getEntities().size());
+    }
+
+    private static Evidence wedding(final String name, final Object timestamp,
+                                    final String bride, final String brideSurname) {
+        return evidence(name, object(1, "Marriage", "event", ref(2), "groom", ref(3), "bride", ref(4)),
+                object(2, "Event", "timestamp", timestamp),
+                object(3, "Person", "forename", "Paul", "surname", "Huber"),
+                object(4, "Person", "forename", bride, "surname", brideSurname));
+    }
+
+    /** Two marriages of the same groom are one, and so their brides, unless something contradicts. */
+    @Test
+    public void referencesIdentifyIfMarked() throws SchemaException {
+        final String types = "type Event { Date timestamp } type Person { Text forename, Text surname, Person father }"
+                + " type Marriage { Event event, Person= groom, Person bride }";
+        final Schema schema = Schema.parse(types), without = Schema.parse(types.replace("=", ""));
+        final Evidence first = wedding("a", date(1845, 5, 12), "Theresia", null);
+        final Evidence same = wedding("b", null, null, "Moser");
+        final KnowledgeGraph graph = Merger.merge(schema, Arrays.asList(first, same), NONE);
+        assertEquals(1, of(graph, "Marriage").size());
+        assertEquals(2, of(graph, "Person").size());
+        assertEquals("Theresia Moser", entity(graph, "a", 4).getLabel());
+        final Link link = of(graph, "Marriage").get(0).getLinks().get(0);
+        assertEquals(Link.Reason.VALUES, link.getReason());
+        assertEquals("not the bride: they are the same only because of it",
+                Collections.singletonList("groom"), link.getAttributes());
+        assertEquals(new InstanceKey("a", 3), link.getFirst().getTarget("groom"));
+        assertEquals(2, of(Merger.merge(without, Arrays.asList(first, same), NONE), "Marriage").size());
+
+        //another date or bride: he married twice
+        for(final Evidence second : new Evidence[]{wedding("b", date(1860, 1, 1), null, "Moser"),
+                wedding("b", null, "Anna", "Moser")}) {
+            final KnowledgeGraph twice = Merger.merge(schema, Arrays.asList(first, second), NONE);
+            assertEquals(2, of(twice, "Marriage").size());
+            assertEquals("the groom is the same", 3, of(twice, "Person").size());
+            //which one a third evidence means is for the user to decide
+            assertEquals(3, of(Merger.merge(schema, Arrays.asList(first, second, wedding("c", null, null, null)), NONE),
+                    "Marriage").size());
+        }
+
+        //nearly the same bride
+        final List<PossibleMatch> matches = Merger.merge(schema, Arrays.asList(
+                wedding("a", null, "Theresia", "Moser"), wedding("b", null, "Theresia", "Mooser")), NONE)
+                .getPossibleMatches();
+        assertTrue(matches.toString(), matches.stream().anyMatch(match -> match.getFirst().getType().equals("Marriage")));
+
+        //sharing a father says nothing
+        assertEquals(3, of(Merger.merge(schema, Arrays.asList(
+                evidence("a", object(1, "Person", "father", ref(2)), object(2, "Person", "surname", "Huber")),
+                evidence("b", object(1, "Person", "father", ref(2)), object(2, "Person", "surname", "Huber"))), NONE),
+                "Person").size());
+    }
+
+    @Test
+    public void notesAreNeverCompared() {
+        final KnowledgeGraph graph = merge(
+                evidence("a", object(1, "Person", "surname", "Huber").withNote("illegible corner")).withNote("scan"),
+                evidence("b", object(1, "Person", "surname", "Huber").withNote("something else")));
+        assertEquals(1, graph.getEntities().size());
+        assertFalse(graph.getEntities().get(0).hasConflict());
+        assertTrue(graph.getEntities().get(0).hasNote());
+        assertEquals("agreeing on a note isn't agreeing", 2, merge(
+                evidence("a", object(1, "Person", "surname", "Huber").withNote("same")),
+                evidence("b", object(1, "Person", "forename", "Paul").withNote("same"))).getEntities().size());
+    }
+
+    @Test
+    public void linksSayWhyObjectsWereMerged() {
+        final KnowledgeGraph graph = merge(Collections.singletonList(new Decision(Decision.Kind.SAME,
+                        new InstanceKey("b", 1), new InstanceKey("c", 1))),
+                evidence("a", object(1, "Person", "forename", "Paul", "surname", "Huber", "birth", ref(2)),
+                        object(2, "Event", "timestamp", LocalDate.of(1820, 1, 2))),
+                evidence("b", object(1, "Person", "forename", "Paul", "surname", "Huber", "birth", ref(2)),
+                        object(2, "Event", "location", ref(3)), object(3, "Location", "name", "Graz")),
+                evidence("c", object(1, "Person", "surname", "Moser")));
+        final Entity person = of(graph, "Person").get(0);
+        assertEquals(3, person.getMembers().size());
+        assertEquals(2, person.getLinks().size());
+        final Link decision = person.getLinks().get(0), values = person.getLinks().get(1);
+        assertEquals(Link.Reason.DECISION, decision.getReason());
+        assertEquals(Link.Reason.VALUES, values.getReason());
+        assertNull("without note", decision.getNote());
+        assertNull(values.getNote());
+        assertEquals(Arrays.asList("forename", "surname"), values.getAttributes());
+
+        final List<Link> births = of(graph, "Event").get(0).getLinks();
+        assertEquals(1, births.size());
+        assertEquals(Link.Reason.REFERENCE, births.get(0).getReason());
+        assertEquals(Collections.singletonList("birth"), births.get(0).getAttributes());
+        assertEquals("Person", births.get(0).getReferring().getInstance().getType());
+        assertTrue(of(graph, "Location").get(0).getLinks().isEmpty());
+    }
+
+    /** Merging is tried first: what was given up leaves no reason. */
+    @Test
+    public void linksConnectAllObjectsWithoutCircles() {
+        final List<Evidence> evidence = new ArrayList<>();
+        for(int i=0; i<12; ++i) {
+            evidence.add(evidence("e" + i,
+                    object(1, "Person", "forename", i%3==0 ? "Paul" : "Anna", "surname", i%2==0 ? "Huber" : "Moser",
+                            "birth", ref(2)),
+                    object(2, "Event", "timestamp", LocalDate.of(1820 + i%4, 1, 2), "location", ref(3)),
+                    object(3, "Location", "name", "Graz")));
+        }
+        final KnowledgeGraph graph = merge(evidence.toArray(new Evidence[0]));
+        for(final Entity entity : graph.getEntities()) {
+            assertEquals(entity.toString(), entity.getMembers().size() - 1, entity.getLinks().size());
+            for(final Link link : entity.getLinks()) {
+                assertTrue(entity.getMembers().contains(link.getFirst()));
+                assertTrue(entity.getMembers().contains(link.getSecond()));
+            }
+        }
+    }
+
+    @Test
+    public void numbersAgreeAndContradict() {
+        final KnowledgeGraph graph = merge(
+                evidence("a", object(1, "House", "number", 12L, "floors", 2L)),
+                evidence("b", object(1, "House", "number", 12L)),
+                evidence("c", object(1, "House", "number", "12")),
+                evidence("d", object(1, "House", "number", 13L)));
+        assertSame(entity(graph, "a", 1), entity(graph, "b", 1));
+        assertSame("text from before the attribute became a number", entity(graph, "a", 1), entity(graph, "c", 1));
+        assertEquals("12 2", entity(graph, "a", 1).getLabel());
+        assertNotSame(entity(graph, "a", 1), entity(graph, "d", 1));
+        for(final PossibleMatch match : graph.getPossibleMatches()) {
+            assertNotSame("house 12 isn't house 13", entity(graph, "d", 1), match.getFirst());
+            assertNotSame("house 12 isn't house 13", entity(graph, "d", 1), match.getSecond());
+        }
+
+        final KnowledgeGraph contradicting = merge(
+                evidence("a", object(1, "House", "number", 12L, "floors", 2L)),
+                evidence("e", object(1, "House", "number", 12L, "floors", 3L)));
+        assertNotSame(entity(contradicting, "a", 1), entity(contradicting, "e", 1));
+
+        final KnowledgeGraph manual = merge(Collections.singletonList(new Decision(Decision.Kind.SAME,
+                new InstanceKey("a", 1), new InstanceKey("d", 1))),
+                evidence("a", object(1, "House", "number", 12L)), evidence("d", object(1, "House", "number", 13L)));
+        assertTrue(entity(manual, "a", 1).hasConflict());
+        assertEquals("12|13", entity(manual, "a", 1).getLabel());
+    }
+
+    @Test
+    public void possibleMatchesDifferALittle() {
+        final Evidence a = evidence("a", object(1, "Person", "forename", "Paul", "surname", "Huber", "birth", ref(2)),
+                object(2, "Event", "timestamp", LocalDate.of(1820, 3, 12)));
+        final Evidence b = evidence("b", object(1, "Person", "forename", "Paul", "surname", "Hueber", "birth", ref(2)),
+                object(2, "Event", "timestamp", LocalDate.of(1820, 3, 17)));
+        final Evidence c = evidence("c", object(1, "Person", "forename", "Paul", "surname", "Moser"));
+        final KnowledgeGraph graph = merge(a, b, c);
+        final PossibleMatch match = graph.getPossibleMatches().get(0);
+        assertEquals(1, graph.getPossibleMatches().size());
+        assertEquals("Paul Huber", match.getFirst().getLabel());
+        assertEquals("Paul Hueber", match.getSecond().getLabel());
+        assertEquals(Collections.singletonList("forename Paul"), match.getAgreeing());
+        assertEquals(Arrays.asList("surname: Huber / Hueber", "birth.timestamp: 12.03.1820 / 17.03.1820"),
+                match.getDiffering());
+
+        assertTrue("kept apart by hand", merge(Collections.singletonList(new Decision(Decision.Kind.DISTINCT,
+                new InstanceKey("a", 1), new InstanceKey("b", 1))), a, b, c).getPossibleMatches().isEmpty());
+        assertTrue("in one evidence", merge(evidence("a", object(1, "Person", "forename", "Paul", "surname", "Huber"),
+                object(2, "Person", "forename", "Paul", "surname", "Hueber"))).getPossibleMatches().isEmpty());
+    }
+
+    @Test
+    public void whatFitsSeveralIsPossible() {
+        final Evidence[] evidence = new Evidence[9];
+        evidence[0] = evidence("partial", object(1, "Person", "forename", "Paul"));
+        final String[] surnames = {"Huber", "Moser", "Weiss", "Schwarz", "Bauer", "Winkler", "Steiner", "Koch"};
+        for(int i=1; i<evidence.length; ++i) {
+            evidence[i] = evidence("e" + i, object(1, "Person", "forename", "Paul", "surname", surnames[i-1]));
+        }
+        assertEquals("fits two", 2, merge(Arrays.copyOf(evidence, 3)).getPossibleMatches().size());
+        assertTrue("fits any: no help", merge(evidence).getPossibleMatches().isEmpty());
+    }
+
+    @Test
+    public void similarValues() {
+        final Similarity similarity = new Similarity();
+        for(final String[] pair : new String[][]{{"huber", "hueber"}, {"schmidt", "schmid"}, {"maier", "mayer"},
+                {"müller", "mueller"}, {"st. andrä", "st andrae"}, {"theresia", "teresia"}, {"weiß", "weiss"},
+                {"moser", "mosre"}, {"graz", "gratz"}, {"d1", "d1"}}) {
+            assertTrue(Arrays.toString(pair), similarity.isSimilar("s:" + pair[0], "s:" + pair[1]));
+        }
+        for(final String[] pair : new String[][]{{"huber", "moser"}, {"anna", "eva"}, {"haus 12", "haus 13"},
+                {"ev", "rk"}, {"paul", ""}}) {
+            assertFalse(Arrays.toString(pair), similarity.isSimilar("s:" + pair[0], "s:" + pair[1]));
+        }
+        assertTrue(similarity.isSimilar("d:1820-03-12", "d:1820-03-17"));
+        assertTrue("a digit", similarity.isSimilar("d:1820-03-12", "d:1870-03-12"));
+        assertFalse(similarity.isSimilar("d:1820-03-12", "d:1871-03-12"));
+        assertFalse(similarity.isSimilar("d:1820-03-12", "s:1820-03-12"));
+        assertEquals(1, Similarity.distance("ab", "ba"));
+        assertEquals(3, Similarity.distance("", "abc"));
     }
 }

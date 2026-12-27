@@ -10,28 +10,28 @@ import java.util.Objects;
 
 
 /**
- * Thresholding by color: picked ink colors and other colors (paper, printed
+ * Thresholding by colour: picked ink colours and other colours (paper, printed
  * ruling, stains). The value of a pixel is its distance to the nearest ink
- * color relative to the nearest other color: 0 on an ink color, 255 on an
+ * colour relative to the nearest other colour: 0 on an ink colour, 255 on an
  * other one, 128 halfway. So dark ink stays at the low end, as with
  * {@link Channel#LUMINANCE}, and the same cutoffs work.
  *
  * <p>Distances are measured in CIELAB, which follows perceived differences
  * of hue as well as of brightness: blue printed ruling is far from brown ink
- * although it's about as dark, so with it picked as an other color it falls
+ * although it's about as dark, so with it picked as an other colour it falls
  * to the paper side.</p>
  *
- * <p>Immutable. Colors are looked up quantized to 6 bits per channel (a
+ * <p>Immutable. Colours are looked up quantised to 6 bits per channel (a
  * 256 KiB table, built on first use): fast enough for whole scans.</p>
  */
 public final class InkColors implements ValueSource {
 
-    /** Colors per list at most. */
+    /** Colours per list at most. */
     public static final int MAX_COLORS = 8;
 
     private static final int BITS = 6;
     private static final int LEVELS = 1 << BITS;
-    /** sRGB to linear, per quantized level. */
+    /** sRGB to linear, per quantised level. */
     private static final double[] LINEAR = new double[LEVELS];
     static {
         for(int i=0; i<LEVELS; i++) {
@@ -41,14 +41,14 @@ public final class InkColors implements ValueSource {
 
     private final List<Color> ink;
     private final List<Color> other;
-    /** Value per quantized color, {@code null} until first used. */
+    /** Value per quantised colour, {@code null} until first used. */
     private byte[] table;
 
 
 
     /**
-     * @param ink 1 to {@link #MAX_COLORS} colors of the ink (alpha ignored).
-     * @param other 1 to {@link #MAX_COLORS} colors that aren't ink, e.g. the paper.
+     * @param ink 1 to {@link #MAX_COLORS} colours of the ink (alpha ignored).
+     * @param other 1 to {@link #MAX_COLORS} colours that aren't ink, e.g. the paper.
      */
     public InkColors(final List<Color> ink, final List<Color> other) throws IllegalArgumentException {
         this.ink = opaque(ink);
@@ -57,7 +57,7 @@ public final class InkColors implements ValueSource {
 
     private static List<Color> opaque(final List<Color> colors) throws IllegalArgumentException {
         if(colors.isEmpty() || colors.size() > MAX_COLORS) {
-            throw new IllegalArgumentException("Needs 1 to " + MAX_COLORS + " colors: " + colors.size());
+            throw new IllegalArgumentException("Needs 1 to " + MAX_COLORS + " colours: " + colors.size());
         }
         final List<Color> list = new ArrayList<>(colors.size());
         for(final Color c : colors) {
@@ -67,7 +67,7 @@ public final class InkColors implements ValueSource {
     }
 
     /**
-     * Estimates the colors of an image: the mean colors of its dark and its
+     * Estimates the colours of an image: the mean colours of its dark and its
      * bright pixels, split by the Otsu cutoff of their luminance.
      *
      * @param selected The pixels that count, of the image's size.
@@ -100,7 +100,7 @@ public final class InkColors implements ValueSource {
                 Collections.singletonList(bright != null ? bright : Color.WHITE));
     }
 
-    /** @return The mean color of the luminance values [from, to], {@code null} if none. */
+    /** @return The mean colour of the luminance values [from, to], {@code null} if none. */
     private static Color mean(final long[] counts, final long[][] sums, final int from, final int to) {
         long n = 0;
         final long[] sum = new long[3];
@@ -118,22 +118,22 @@ public final class InkColors implements ValueSource {
 
 
 
-    /** @return The ink colors, unmodifiable, opaque. */
+    /** @return The ink colours, unmodifiable, opaque. */
     public List<Color> getInk() {
         return ink;
     }
 
-    /** @return The colors that aren't ink, unmodifiable, opaque. */
+    /** @return The colours that aren't ink, unmodifiable, opaque. */
     public List<Color> getOther() {
         return other;
     }
 
-    /** @return With the color added to the ink; the oldest dropped beyond {@link #MAX_COLORS}. */
+    /** @return With the colour added to the ink; the oldest dropped beyond {@link #MAX_COLORS}. */
     public InkColors withInk(final Color color) {
         return new InkColors(added(ink, color), other);
     }
 
-    /** @return With the color added to the others; the oldest dropped beyond {@link #MAX_COLORS}. */
+    /** @return With the colour added to the others; the oldest dropped beyond {@link #MAX_COLORS}. */
     public InkColors withOther(final Color color) {
         return new InkColors(ink, added(other, color));
     }
@@ -144,12 +144,12 @@ public final class InkColors implements ValueSource {
         return list.size() > MAX_COLORS ? list.subList(list.size() - MAX_COLORS, list.size()) : list;
     }
 
-    /** @return Without the ink color at the index; unchanged if it's the only one. */
+    /** @return Without the ink colour at the index; unchanged if it's the only one. */
     public InkColors withoutInk(final int index) {
         return ink.size() < 2 ? this : new InkColors(removed(ink, index), other);
     }
 
-    /** @return Without the other color at the index; unchanged if it's the only one. */
+    /** @return Without the other colour at the index; unchanged if it's the only one. */
     public InkColors withoutOther(final int index) {
         return other.size() < 2 ? this : new InkColors(ink, removed(other, index));
     }
@@ -213,7 +213,7 @@ public final class InkColors implements ValueSource {
         return Math.sqrt(best);
     }
 
-    /** @return The 8-bit value in the middle of a quantized level. */
+    /** @return The 8-bit value in the middle of a quantised level. */
     private static int levelValue(final int level) {
         return (level << (8 - BITS)) + (1 << (7 - BITS));
     }
@@ -255,6 +255,6 @@ public final class InkColors implements ValueSource {
 
     @Override
     public String toString() {
-        return "Ink colors";
+        return "Ink colours";
     }
 }

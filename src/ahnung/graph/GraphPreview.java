@@ -4,6 +4,7 @@ import ahnung.evidence.Evidence;
 import ahnung.evidence.Image;
 import ahnung.evidence.Snippet;
 import ahnung.schema.Schema;
+import ahnung.schema.TypeColors;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.util.Collections;
@@ -46,7 +47,7 @@ public class GraphPreview extends JPanel {
                 }
             }
             @Override
-            public void popup(final int x, final int y) {
+            public void popup(final Entity entity, final int x, final int y) {
                 final JPopupMenu menu = new JPopupMenu();
                 final JMenuItem fit = new JMenuItem("Fit");
                 fit.addActionListener(e -> canvas.fitAndKeep());
@@ -82,7 +83,7 @@ public class GraphPreview extends JPanel {
         graph = Merger.merge(schema, Collections.singletonList(
                 new Evidence(EVIDENCE_ID, null, Image.NONE, null, Collections.<String, Object>emptyMap(), snippet)),
                 Collections.<Decision>emptyList());
-        canvas.setGraph(graph, GraphCanvas.typeColors(schema));
+        canvas.setGraph(graph, TypeColors.of(schema), Collections.<String>emptySet());
     }
 
     /** @param instanceId object to select, -1 for none */

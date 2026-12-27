@@ -14,6 +14,7 @@ import java.util.List;
 public final class StatedValue {
 
     private final Object value;
+    private final List<Member> members = new ArrayList<>();
     private final List<Evidence> evidence = new ArrayList<>();
 
 
@@ -22,7 +23,9 @@ public final class StatedValue {
         this.value = value;
     }
 
-    void addEvidence(final Evidence stating) {
+    void add(final Member member) {
+        members.add(member);
+        final Evidence stating = member.getEvidence();
         if(!evidence.contains(stating)) {
             evidence.add(stating);
         }
@@ -35,6 +38,11 @@ public final class StatedValue {
      */
     public Object getValue() {
         return value;
+    }
+
+    /** @return the objects stating it, maybe written differently, in evidence order */
+    public List<Member> getMembers() {
+        return Collections.unmodifiableList(members);
     }
 
     /** @return the evidence stating it, in evidence order */

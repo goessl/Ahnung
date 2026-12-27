@@ -5,6 +5,7 @@ import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridLayout;
 import java.awt.RenderingHints;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
@@ -32,7 +33,9 @@ final class Ribbon extends JPanel {
     private static final Color HOVER = new Color(0xDCE8F8);
     private static final Color SELECTED = new Color(0xBCD6F5);
     private static final Color SELECTED_LINE = new Color(0x5B96DA);
-    private static final Dimension BUTTON_SIZE = new Dimension(68, 62);
+    private static final Dimension BUTTON_SIZE = new Dimension(62, 62);
+    /** Small buttons above each other in the height of a large one. */
+    private static final int STACKED = 3;
 
     Ribbon() {
         setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
@@ -81,6 +84,26 @@ final class Ribbon extends JPanel {
         };
         layOut(button);
         return button;
+    }
+
+    /** @return Up to three buttons for something done at once, small, above each other. */
+    static JPanel stack(final JButton... buttons) {
+        final JPanel stack = new JPanel(new GridLayout(STACKED, 1));
+        stack.setOpaque(false);
+        int width = 0;
+        for(final JButton button : buttons) {
+            button.setHorizontalAlignment(SwingConstants.LEFT);
+            button.setHorizontalTextPosition(SwingConstants.RIGHT);
+            button.setVerticalTextPosition(SwingConstants.CENTER);
+            button.setIconTextGap(5);
+            button.setBorder(BorderFactory.createEmptyBorder(0, 5, 0, 6));
+            width = Math.max(width, button.getUI().getPreferredSize(button).width);
+            stack.add(button);
+        }
+        final Dimension size = new Dimension(width, BUTTON_SIZE.height);
+        stack.setPreferredSize(size);
+        stack.setMaximumSize(size);
+        return stack;
     }
 
     /** @return A button for a tool, staying pressed while it's the one in use. */

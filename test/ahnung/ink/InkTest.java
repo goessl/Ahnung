@@ -121,7 +121,7 @@ public class InkTest {
         final int[] changed = {0};
         final BitmapRecorder recorder = new BitmapRecorder(ink, () -> changed[0]++, history::addEdit);
         recorder.begin();
-        ink.fillCircle(50.5, 20.5, 5, true);
+        ink.fillCircle(50.5, 20.5, 5, true, null);
         final BitmapEdit edit = recorder.end("Draw");
         assertEquals("Draw", edit.getPresentationName());
         assertTrue(edit.getBounds().contains(new Rectangle(48, 18, 5, 5)));
@@ -137,7 +137,7 @@ public class InkTest {
     }
 
     @Test
-    public void lassoAndFillFindTheirPixels() {
+    public void lassoAndFloodFindTheirPixels() {
         //the pixels whose centres lie inside, clipped to the bitmap
         final java.util.List<Point2D.Double> square = Arrays.asList(new Point2D.Double(2, 2),
                 new Point2D.Double(6, 2), new Point2D.Double(6, 5), new Point2D.Double(2, 5));
@@ -145,7 +145,7 @@ public class InkTest {
         assertEquals(new Rectangle(2, 2, 4, 3), LassoSelector.mask(square, 100, 100).bounds());
         assertEquals(4, LassoSelector.mask(square, 4, 4).count());
 
-        //an o: its hole is enclosed, the paper around isn't
+        //an o, a dot touching it at a corner, and one on its own
         final Bitmap o = new Bitmap(20, 20);
         for(int y=5; y<=10; y++) {
             o.setSpan(y, 5, 10, true);
@@ -153,15 +153,15 @@ public class InkTest {
         for(int y=7; y<=8; y++) {
             o.setSpan(y, 7, 8, false);
         }
+        o.set(11, 11, true);
+        o.set(15, 15, true);
         final Rectangle all = new Rectangle(20, 20);
-        final Flood hole = Flood.of(7, 7, all, false, true, (x, y) -> !o.get(x, y));
-        assertFalse(hole.touchesEdge());
-        assertEquals(4, hole.getSize());
-        assertTrue(Flood.of(0, 0, all, false, true, (x, y) -> !o.get(x, y)).touchesEdge());
-        final Flood piece = Flood.of(5, 5, all, true, false, o::get);
-        assertEquals(32, piece.getSize());
+        assertEquals("not ink", 0, Flood.of(7, 7, all, o::get).getSize());
+        assertEquals("only within the clip", 6, Flood.of(5, 5, new Rectangle(5, 5, 6, 1), o::get).getSize());
+        final Flood piece = Flood.of(5, 5, all, o::get);
+        assertEquals(33, piece.getSize());
         piece.paint(o, false);
-        assertEquals(0, o.count());
+        assertTrue(o.contentEquals(bitmap(20, 20, 15, 15)));
     }
 
     @Test
@@ -246,7 +246,7 @@ public class InkTest {
         new Thresholder(bridge, parts, Channel.LUMINANCE).hysteresis(50, 200, false, found);
         assertTrue(found.contentEquals(bitmap(5, 1, 0, 0, 1, 0)));
 
-        //the colors are estimated from the selection too
+        //the colours are estimated from the selection too
         final InkColors colors = InkColors.estimate(image, bounds(30, 10, new Rectangle(0, 0, 12, 10)));
         assertEquals(new java.awt.Color(120, 120, 120), colors.getInk().get(0));
         assertEquals(new java.awt.Color(230, 230, 230), colors.getOther().get(0));

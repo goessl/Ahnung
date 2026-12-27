@@ -1,8 +1,9 @@
 package ahnung.ink;
 
 import ahnung.Help;
+import ahnung.ModalFrame;
+import ahnung.Question;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -13,21 +14,22 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
+import javax.swing.ActionMap;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
+import javax.swing.DefaultBoundedRangeModel;
 import javax.swing.Icon;
 import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JDialog;
+import javax.swing.JFormattedTextField;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JRootPane;
 import javax.swing.JSlider;
@@ -38,16 +40,19 @@ import javax.swing.SpinnerNumberModel;
 import javax.swing.WindowConstants;
 import javax.swing.text.DefaultFormatter;
 import javax.swing.undo.UndoManager;
+import javax.swing.undo.UndoableEdit;
 
 
 
 /**
- * Modal window marking the ink of one value on the image, with Paleography's
- * tools in a {@link Ribbon}: detect the ink in a rectangle or a lasso, pen
- * and eraser, fill, wand, erase an area and verify, every change undoable.
- * One tool is in use at any time, at first the hand moving the image. The ink
- * may lie in several places, e.g. a date whose year is in the page's header.
- * The other values' ink is shown too.
+ * Modal window marking the ink of one value on the image, with tools in a
+ * {@link Ribbon} working as in other image editors: rectangle, oval, lasso
+ * and wand select, the ink of the {@link Selection} is detected, filled or
+ * erased; pen and eraser work within it, or everywhere if nothing is
+ * selected. Every change is undoable, the selection's too. One tool is in use
+ * at any time, at first the hand moving the image. The ink may lie in several
+ * places, e.g. a date whose year is in the page's header. The other values'
+ * ink is shown too.
  *
  * <pre>
  * InkEditor editor = new InkEditor(owner, image, settings, "birth of #1 Person", ink, others, visible);
@@ -57,25 +62,23 @@ import javax.swing.undo.UndoManager;
  * }
  * </pre>
  */
-public class InkEditor extends JDialog {
-
-    private static final Color ERASE_COLOR = new Color(255, 60, 0, 50);
+public class InkEditor extends ModalFrame {
 
     private final BufferedImage image;
     private final BinarizationSettings settings;
     private final String what;
     /** The value's ink, of the image's size. */
     private final Bitmap ink;
+    /** {@link #ink} at first, to ask only if it was changed. */
+    private final Bitmap inkBefore;
     private final Layer inkLayer;
     private final UndoManager history = new UndoManager();
     /** Makes every change of the ink an undoable edit. */
     private final BitmapRecorder recorder;
     private final LayeredImagePanel viewer;
+    private final Selection selection;
+    private final List<SelectionTool> selectors;
     private final BrushTool brush;
-    private final FillTool fillTool;
-    private final WandTool wandTool;
-    /** Erases inside or outside its outline. */
-    private final LassoSelector eraseSelector;
     /** The image's values for the wand, of {@link #wandSource}; {@code null} until used. */
     private byte[] wandValues;
     private ValueSource wandSource;
@@ -86,6 +89,9 @@ public class InkEditor extends JDialog {
 
     private final JButton undoButton = Ribbon.command("Undo", ToolIcon.UNDO);
     private final JButton redoButton = Ribbon.command("Redo", ToolIcon.REDO);
+    /** Need a selection. */
+    private final JButton fillButton;
+    private final JButton eraseButton;
     /** The tools: one is selected. */
     private final ButtonGroup tools = new ButtonGroup();
     /** Moves the image; the others change the ink. */
@@ -99,7 +105,7 @@ public class InkEditor extends JDialog {
 
 
     /**
-     * @param settings Choices of binarizing, kept from one region to the next.
+     * @param settings Choices of binarising, kept from one region to the next.
      * @param what Whose ink it is, e.g. "birth of #1 Person".
      * @param marked The value's ink so far, {@code null} if none.
      * @param others The other values' ink, shown for orientation.
@@ -108,7 +114,7 @@ public class InkEditor extends JDialog {
      */
     public InkEditor(final Window owner, final BufferedImage image, final BinarizationSettings settings,
             final String what, final Ink marked, final Collection<Ink> others, final Rectangle shown) {
-        super(owner, "Ink of " + what, ModalityType.APPLICATION_MODAL);
+        super(owner, "Ink of " + what);
         this.image = image;
         this.settings = settings;
         this.what = what;
@@ -116,6 +122,7 @@ public class InkEditor extends JDialog {
         if(marked != null) {
             draw(marked);
         }
+        inkBefore = ink.copy();
 
         viewer = new LayeredImagePanel(image);
         final InkLayer otherLayer = new InkLayer();
@@ -125,26 +132,26 @@ public class InkEditor extends JDialog {
         inkLayer = new Layer("Ink", ink.createImage(InkLayer.SELECTED_COLOR));
         inkLayer.setOpacity(settings.getOpacity());
         viewer.addOverlay(inkLayer);
-        recorder = new BitmapRecorder(ink, inkLayer::contentChanged, edit -> {
-            history.addEdit(edit);
-            updateUndo();
-        });
+        recorder = new BitmapRecorder(ink, inkLayer::contentChanged, this::addEdit);
 
         final Consumer<String> showStatus = text -> status.setText(" " + text);
-        final RectangleSelector rectangleSelector = new RectangleSelector(viewer, this::detect);
-        final LassoSelector lassoSelector = new LassoSelector(viewer, RectangleSelector.FILL_COLOR, false,
-                (outline, inside) -> detect(outline));
-        brush = new BrushTool(viewer, recorder, inkLayer);
-        fillTool = new FillTool(viewer, recorder, inkLayer, showStatus);
-        wandTool = new WandTool(viewer, recorder, inkLayer, this::getWandValues,
-                settings::isSourceBrightForeground, showStatus);
-        eraseSelector = new LassoSelector(viewer, ERASE_COLOR, true, this::erase);
+        final DefaultBoundedRangeModel tolerance =
+                new DefaultBoundedRangeModel(WandTool.DEFAULT_TOLERANCE, 0, 0, WandTool.MAX_TOLERANCE);
+        selection = new Selection(viewer, this::addEdit, this::selectionChanged);
+        final SelectionTool rectangle = new ShapeSelector(viewer, selection, false);
+        final SelectionTool oval = new ShapeSelector(viewer, selection, true);
+        final SelectionTool lasso = new LassoSelector(viewer, selection);
+        final SelectionTool wand = new WandTool(viewer, selection, this::getWandValues, tolerance, showStatus);
+        selectors = Arrays.asList(rectangle, oval, lasso, wand);
+        brush = new BrushTool(viewer, recorder, inkLayer, selection, showStatus);
+
+        final JSpinner toleranceSpinner = new JSpinner(new SpinnerNumberModel(tolerance.getValue(),
+                tolerance.getMinimum(), tolerance.getMaximum(), 1));
+        toleranceSpinner.addChangeListener(e -> tolerance.setValue((Integer)toleranceSpinner.getValue()));
+        tolerance.addChangeListener(e -> toleranceSpinner.setValue(tolerance.getValue()));
 
         diameterSpinner = new JSpinner(new SpinnerNumberModel(brush.getDiameter(),
                 BrushTool.MIN_DIAMETER, BrushTool.MAX_DIAMETER, 1));
-        // While typing already: the image is clicked next
-        ((DefaultFormatter)((JSpinner.DefaultEditor)diameterSpinner.getEditor()).getTextField().getFormatter())
-                .setCommitsOnValidEdit(true);
         diameterSpinner.addChangeListener(e -> diameterChanged());
         diameterSlider.addChangeListener(e -> {
             if(diameterSlider.getValue() != toSlider(brush.getDiameter())) {
@@ -156,51 +163,68 @@ public class InkEditor extends JDialog {
         handTool = tool("Hand", ToolIcon.HAND, 'H',
                 "Drag to move the image, turn the wheel to zoom.<br>"
                 + "With any other tool: hold Space and drag, or drag with the middle button.",
-                "Drag to move the image · wheel: zoom · to start, choose Rectangle or Lasso and drag around the ink",
+                "Drag to move the image · wheel: zoom · to start, select the writing, then Detect ink",
                 on -> viewer.getView().setCursor(on ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : null));
         final Ribbon ribbon = new Ribbon();
         ribbon.addGroup("History", undoButton, redoButton);
         ribbon.addGroup("View", handTool);
-        ribbon.addGroup("Detect ink",
+        final String combine = "<br>Shift adds to the selection, Alt subtracts, both keep what is in both.";
+        final String equalSides = "<br>If something is selected, press Shift only while dragging,"
+                + "<br>as Shift held from the start adds.";
+        ribbon.addGroup("Select",
                 tool("Rectangle", ToolIcon.RECTANGLE, 'R',
-                        "Drag a rectangle around writing: its ink is detected,<br>replacing what was marked in it.",
-                        "Drag a rectangle around the writing to detect its ink",
-                        rectangleSelector::setActive),
+                        "Drag to select a rectangle, with Shift a square." + equalSides + combine,
+                        "Drag to select a rectangle · Shift: square, or add · Alt: subtract · click: deselect",
+                        rectangle::setActive),
+                tool("Oval", ToolIcon.OVAL, 'O',
+                        "Drag to select an oval, with Shift a circle." + equalSides + combine,
+                        "Drag to select an oval · Shift: circle, or add · Alt: subtract · click: deselect",
+                        oval::setActive),
                 tool("Lasso", ToolIcon.LASSO, 'L',
-                        "Draw around writing by hand: the ink inside is detected,<br>"
-                        + "what is outside, e.g. a neighbouring word, stays as it is.",
-                        "Draw around the writing to detect its ink · the outline closes itself · Esc cancels",
-                        lassoSelector::setActive));
+                        "Draw around what to select by hand, e.g. where words of other lines<br>reach into it."
+                        + combine,
+                        "Draw around what to select, the outline closes itself · Shift: add · Alt: subtract",
+                        lasso::setActive),
+                tool("Wand", ToolIcon.WAND, 'W',
+                        "Click to select what is connected and of a similar shade, e.g. a faint stroke.<br>"
+                        + "Keep the button pressed and drag right for a higher tolerance." + combine,
+                        "Click a stroke to select it · drag → for a higher tolerance · Shift: add · Alt: subtract",
+                        wand::setActive),
+                numberPanel("Tolerance", null, toleranceSpinner, new JSlider(tolerance),
+                        "<html><b>Tolerance</b><br>How much the shade may differ from the clicked one for the wand:<br>"
+                        + "0 the same only, 255 anything.</html>"),
+                Ribbon.stack(
+                        command("All", ToolIcon.ALL.small(), "Select all (Ctrl + A)", () -> select(selection::selectAll)),
+                        command("None", ToolIcon.NONE.small(), "Deselect: the tools work everywhere again (Ctrl + D)",
+                                () -> select(selection::deselect)),
+                        command("Invert", ToolIcon.INVERT.small(), "Select what isn't selected (Ctrl + Shift + I)",
+                                () -> select(selection::invert))));
+        final JButton detectButton = command("Detect ink", ToolIcon.DETECT, Ribbon.toolTip("Detect ink", "D",
+                "Opens a window finding the ink in the selection, or in the whole image if nothing is selected."
+                + "<br>It replaces what was marked there."), this::detect);
+        fillButton = command("Fill", ToolIcon.FILL_AREA, Ribbon.toolTip("Fill", "F",
+                "Makes all of the selection ink, e.g. a faint stroke selected with the wand."),
+                () -> changeSelected(true));
+        eraseButton = command("Erase", ToolIcon.ERASE_AREA, Ribbon.toolTip("Erase", "Delete",
+                "Erases the ink in the selection, e.g. a neighbouring word or a stain."),
+                () -> changeSelected(false));
+        ribbon.addGroup("Selected area", detectButton, fillButton, eraseButton);
         ribbon.addGroup("Draw",
                 tool("Pen", ToolIcon.PEN, 'P',
-                        "Draws ink; the right button erases.<br>Shift + click: a straight line from the last stroke.",
+                        "Draws ink, only within the selection if there is one; the right button erases.<br>"
+                        + "Shift + click: a straight line from the last stroke.",
                         "Drag to draw ink · right button: erase · Shift + click: straight line · [ ]: size",
                         on -> setBrushMode(BrushTool.Mode.PEN, on)),
                 tool("Eraser", ToolIcon.ERASER, 'E',
-                        "Erases ink; the right button draws.<br>Shift + click: a straight line from the last stroke.",
+                        "Erases ink, only within the selection if there is one; the right button draws.<br>"
+                        + "Shift + click: a straight line from the last stroke.",
                         "Drag to erase ink · right button: draw · Shift + click: straight line · [ ]: size",
                         on -> setBrushMode(BrushTool.Mode.ERASER, on)),
-                createSizePanel());
-        ribbon.addGroup("Correct",
-                tool("Fill", ToolIcon.FILL, 'F',
-                        "Click paper enclosed by ink: fills it.<br>Click ink: erases the whole connected piece.",
-                        "Click enclosed paper: fill · click ink: erase the piece",
-                        fillTool::setActive),
-                tool("Wand", ToolIcon.WAND, 'W',
-                        "Adds a faint stroke: press on it, drag right for more, release.<br>"
-                        + "The right button erases ink of that shade. Only within the visible part.",
-                        "Press on a faint stroke, drag → for more, release · right button: erase",
-                        wandTool::setActive),
-                tool("Erase area", ToolIcon.ERASE_AREA, 'X',
-                        "Draw around ink to erase it, e.g. a neighbouring word or a stain.<br>"
-                        + "With the right button everything outside is erased.",
-                        "Draw around ink to erase it · right button: erase everything outside · Esc cancels",
-                        eraseSelector::setActive));
-        final JButton verifyButton = Ribbon.command("Verify", ToolIcon.VERIFY);
-        verifyButton.setToolTipText("<html><b>Verify</b><br>Counts the ink's pieces by size, to find and remove specks,"
-                + "<br>or the holes in it, to fill small gaps.</html>");
-        verifyButton.addActionListener(e -> verify());
-        ribbon.addGroup("Check", verifyButton);
+                numberPanel("Size", "px", diameterSpinner, diameterSlider, Ribbon.toolTip("Size", "[ smaller, ] larger",
+                        "Diameter of pen & eraser in pixels of the image.")));
+        ribbon.addGroup("Check", command("Verify", ToolIcon.VERIFY,
+                "<html><b>Verify</b><br>Counts the ink's pieces by size, to find and remove specks,"
+                + "<br>or the holes in it, to fill small gaps.</html>", this::verify));
         undoButton.addActionListener(e -> undo());
         redoButton.addActionListener(e -> redo());
         viewer.setToolBarBelow();
@@ -212,7 +236,6 @@ public class InkEditor extends JDialog {
         cancelButton.setToolTipText("Discard the changes");
         cancelButton.addActionListener(e -> cancel());
         final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        buttons.add(Help.button(Help.Topic.INK));
         buttons.add(okButton);
         buttons.add(cancelButton);
         final JPanel south = new JPanel(new BorderLayout());
@@ -221,12 +244,11 @@ public class InkEditor extends JDialog {
         south.add(buttons, BorderLayout.EAST);
 
         final JPanel content = new JPanel(new BorderLayout());
-        content.add(ribbon, BorderLayout.NORTH);
+        content.add(Help.corner(ribbon, Help.Topic.INK), BorderLayout.NORTH);
         content.add(viewer, BorderLayout.CENTER);
         content.add(south, BorderLayout.SOUTH);
         setContentPane(content);
         installKeys();
-        Help.install(getRootPane(), Help.Topic.INK);
 
         setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
@@ -247,10 +269,16 @@ public class InkEditor extends JDialog {
         });
         history.setLimit(1000);
         updateUndo();
+        selectionChanged();
         handTool.setSelected(true);
 
         final Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        setSize((int)(screen.width * 90L / 100), (int)(screen.height * 90L / 100));
+        addNotify(); //its borders are known then
+        final int ribbonWidth = ribbon.getPreferredSize().width
+                + Help.button(Help.Topic.INK).getPreferredSize().width //beside it, not over it
+                + getInsets().left + getInsets().right;
+        setSize(Math.min(screen.width, Math.max(ribbonWidth, (int)(screen.width * 90L / 100))),
+                (int)(screen.height * 90L / 100));
         setLocationRelativeTo(owner);
     }
 
@@ -302,27 +330,41 @@ public class InkEditor extends JDialog {
         return button;
     }
 
-    /** The brush size, as a number and with a slider. */
-    private JPanel createSizePanel() {
-        final String toolTip = Ribbon.toolTip("Size", "[ smaller, ] larger",
-                "Diameter of pen & eraser in pixels of the image.");
+    private static JButton command(final String name, final Icon icon, final String toolTip, final Runnable runnable) {
+        final JButton button = Ribbon.command(name, icon);
+        button.setToolTipText(toolTip);
+        button.addActionListener(e -> runnable.run());
+        return button;
+    }
+
+    /**
+     * A setting of a tool, as a number and with a slider below.
+     *
+     * @param unit Behind the number, {@code null} if none.
+     */
+    private static JPanel numberPanel(final String name, final String unit, final JSpinner spinner,
+            final JSlider slider, final String toolTip) {
+        final JFormattedTextField field = ((JSpinner.DefaultEditor)spinner.getEditor()).getTextField();
+        // While typing already: the image is clicked next
+        ((DefaultFormatter)field.getFormatter()).setCommitsOnValidEdit(true);
         final JPanel number = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 0));
         number.setOpaque(false);
-        number.add(new JLabel("Size"));
-        number.add(diameterSpinner);
-        number.add(new JLabel("px"));
-        ((JSpinner.DefaultEditor)diameterSpinner.getEditor()).getTextField().setToolTipText(toolTip);
-        diameterSpinner.setToolTipText(toolTip);
-        diameterSlider.setToolTipText(toolTip);
-        diameterSlider.setOpaque(false);
-        diameterSlider.setFocusable(false);
-        diameterSlider.setPreferredSize(new Dimension(number.getPreferredSize().width,
-                diameterSlider.getPreferredSize().height));
+        number.add(new JLabel(name));
+        number.add(spinner);
+        if(unit != null) {
+            number.add(new JLabel(unit));
+        }
+        field.setToolTipText(toolTip);
+        spinner.setToolTipText(toolTip);
+        slider.setToolTipText(toolTip);
+        slider.setOpaque(false);
+        slider.setFocusable(false);
+        slider.setPreferredSize(new Dimension(number.getPreferredSize().width, slider.getPreferredSize().height));
         final JPanel panel = new JPanel(new BorderLayout(0, 4));
         panel.setOpaque(false);
         panel.setBorder(BorderFactory.createEmptyBorder(4, 2, 0, 2));
         panel.add(number, BorderLayout.NORTH);
-        panel.add(diameterSlider, BorderLayout.CENTER);
+        panel.add(slider, BorderLayout.CENTER);
         return panel;
     }
 
@@ -350,16 +392,33 @@ public class InkEditor extends JDialog {
     }
 
     /**
-     * On the image: [ and ] change the brush size. In the whole window:
-     * Escape goes back to the hand, then closes; Ctrl + Z undoes, Ctrl + Y
-     * and Ctrl + Shift + Z redo.
+     * On the image: [ and ] change the brush size, D, F and Delete (or
+     * Backspace) detect, fill and erase the selected area. In the whole
+     * window: Escape goes back to the hand, then closes; Ctrl + A, Ctrl + D
+     * and Ctrl + Shift + I select all, nothing and the inverse; Ctrl + Z
+     * undoes, Ctrl + Y and Ctrl + Shift + Z redo.
      */
     private void installKeys() {
         bindKey("smallerBrush", () -> stepDiameter(-1), '[');
         bindKey("largerBrush", () -> stepDiameter(+1), ']');
+        bindKey("detect", this::detect, 'D', 'd');
+        bindKey("fillSelected", () -> changeSelected(true), 'F', 'f');
+        bindKey("eraseSelected", () -> changeSelected(false));
+        final InputMap imageKeys = viewer.getView().getInputMap(JComponent.WHEN_FOCUSED);
+        imageKeys.put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "eraseSelected");
+        imageKeys.put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "eraseSelected");
         installUndoKeys(getRootPane());
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-                .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "escape");
+        final InputMap keys = getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW);
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_A, InputEvent.CTRL_DOWN_MASK), "selectAll");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_D, InputEvent.CTRL_DOWN_MASK), "deselect");
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_I, InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK),
+                "invertSelection");
+        final ActionMap actions = getRootPane().getActionMap();
+        actions.put("selectAll", LayeredImagePanel.createAction("selectAll", null, () -> select(selection::selectAll)));
+        actions.put("deselect", LayeredImagePanel.createAction("deselect", null, () -> select(selection::deselect)));
+        actions.put("invertSelection",
+                LayeredImagePanel.createAction("invertSelection", null, () -> select(selection::invert)));
+        keys.put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "escape");
         getRootPane().getActionMap().put("escape", LayeredImagePanel.createAction("escape", null, () -> {
             if(!isIdle()) {
                 return;
@@ -398,7 +457,7 @@ public class InkEditor extends JDialog {
                 Math.min(BrushTool.MAX_DIAMETER, diameter + direction * step)));
     }
 
-    /** @return The image's values as binarized (channel or ink colors), for the wand; cached. */
+    /** @return The image's values as binarised (channel or ink colours), for the wand; cached. */
     private byte[] getWandValues() {
         final ValueSource source = settings.getSource();
         if(wandValues == null || !source.equals(wandSource)) {
@@ -417,7 +476,15 @@ public class InkEditor extends JDialog {
 
     /** @return If nothing is changing the ink right now (e.g. a brush stroke). */
     private boolean isIdle() {
-        return !recorder.isRecording() && !brush.isStroking() && !wandTool.isBusy() && !eraseSelector.isDrawing();
+        return !recorder.isRecording() && !brush.isStroking()
+                && selectors.stream().noneMatch(SelectionTool::isDragging);
+    }
+
+    /** Changes the selection with a command. */
+    private void select(final Runnable change) {
+        if(isIdle()) {
+            change.run();
+        }
     }
 
     private void undo() {
@@ -434,6 +501,11 @@ public class InkEditor extends JDialog {
         }
     }
 
+    private void addEdit(final UndoableEdit edit) {
+        history.addEdit(edit);
+        updateUndo();
+    }
+
     private void updateUndo() {
         undoButton.setEnabled(history.canUndo());
         redoButton.setEnabled(history.canRedo());
@@ -441,27 +513,21 @@ public class InkEditor extends JDialog {
         redoButton.setToolTipText(history.getRedoPresentationName() + " (Ctrl + Y)");
     }
 
-    private void detect(final Rectangle rectangle) {
-        final Bitmap all = new Bitmap(rectangle.width, rectangle.height);
-        all.invert();
-        detect(rectangle, all);
-    }
-
-    private void detect(final List<Point2D.Double> outline) {
-        final Bitmap inside = LassoSelector.mask(outline, image.getWidth(), image.getHeight());
-        final Rectangle region = inside.bounds();
-        if(region != null) {
-            detect(region, inside.crop(region));
-        }
+    /** Shows what can be done now. */
+    private void selectionChanged() {
+        fillButton.setEnabled(!selection.isEmpty());
+        eraseButton.setEnabled(!selection.isEmpty());
+        status.setText(selection.isEmpty() ? " Nothing selected: the tools work everywhere"
+                : String.format(Locale.ROOT, " Selected %,d px · D: detect ink · F: fill · Delete: erase"
+                        + " · pen & eraser work inside only · Ctrl + D: deselect", selection.count()));
     }
 
     /**
-     * Detects the ink of a region in a modal dialog; on OK it replaces the
-     * ink marked there (one undoable edit).
-     *
-     * @param selected The pixels of the region that count, of its size.
+     * Detects the ink in the selection, or in the whole image if nothing is
+     * selected, in a modal dialog; on OK it replaces the ink marked there
+     * (one undoable edit).
      */
-    private void detect(final Rectangle region, final Bitmap selected) {
+    private void detect() {
         if(!isIdle()) {
             return;
         }
@@ -470,7 +536,9 @@ public class InkEditor extends JDialog {
             final BinarizeDialog dialog;
             setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
             try {
-                dialog = new BinarizeDialog(this, image, region, selected, ink, settings, what);
+                final Bitmap area = selection.getArea();
+                final Rectangle region = area.bounds();
+                dialog = new BinarizeDialog(this, image, region, area.crop(region), ink, settings, what);
             } finally {
                 setCursor(null);
             }
@@ -485,23 +553,25 @@ public class InkEditor extends JDialog {
         }
     }
 
-    /** Erases the ink inside or outside an outline, as one undoable edit. */
-    private void erase(final List<Point2D.Double> outline, final boolean inside) {
-        if(!isIdle()) {
+    /**
+     * Makes all of the selection ink or paper, as one undoable edit; nothing
+     * if nothing is selected.
+     */
+    private void changeSelected(final boolean value) {
+        if(!isIdle() || selection.isEmpty()) {
             return;
         }
-        final Bitmap area = LassoSelector.mask(outline, ink.getWidth(), ink.getHeight());
         final long before = ink.count();
         recorder.begin();
-        if(inside) {
-            ink.andNot(area);
+        if(value) {
+            ink.or(selection.getLimit());
         } else {
-            ink.and(area);
+            ink.andNot(selection.getLimit());
         }
-        recorder.end(inside ? "Erase area" : "Erase outside area");
+        recorder.end(value ? "Fill" : "Erase");
         inkLayer.contentChanged();
-        status.setText(String.format(Locale.ROOT, " Erased %,d px %s", before - ink.count(),
-                inside ? "inside" : "outside"));
+        status.setText(String.format(Locale.ROOT, value ? " Filled %,d px" : " Erased %,d px",
+                Math.abs(ink.count() - before)));
     }
 
     private void verify() {
@@ -529,12 +599,9 @@ public class InkEditor extends JDialog {
         if(!isIdle()) {
             return;
         }
-        if(history.canUndo() && JOptionPane.showConfirmDialog(this, "Discard the changes of the ink of " + what + "?",
-                "Ink of " + what, JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE)
-                != JOptionPane.OK_OPTION) {
-            return;
+        if(ink.contentEquals(inkBefore) || Question.confirmDiscard(this, "Ink of " + what)) {
+            close();
         }
-        close();
     }
 
     private void close() {

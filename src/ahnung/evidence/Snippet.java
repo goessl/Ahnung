@@ -100,7 +100,8 @@ public final class Snippet {
                 }
                 values.put(entry.getKey(), value);
             }
-            result.add(new Instance(ids.get(instance.getId()), instance.getType(), values, instance.getInk()));
+            result.add(new Instance(ids.get(instance.getId()), instance.getType(), values,
+                    instance.getInk(), instance.getNote()));
         }
         return new Snippet(result);
     }

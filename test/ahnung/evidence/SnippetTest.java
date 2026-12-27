@@ -3,10 +3,13 @@ package ahnung.evidence;
 import ahnung.ink.Bitmap;
 import ahnung.ink.Ink;
 import ahnung.schema.Renaming;
+import ahnung.schema.Schema;
+import betterswing.editor.InvalidInputException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import javax.swing.SwingUtilities;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -77,5 +80,54 @@ public class SnippetTest {
                 Collections.singletonMap("Person", Collections.singletonMap("forename", "given")))
                 .apply(paul);
         assertEquals(Collections.singletonMap("given", ink(10)), renamed.getInk());
+    }
+
+    @Test
+    public void notesGoWithTheirObject() {
+        final Instance place = new Instance(5, "Location", Collections.singletonMap("name", "Graz"),
+                Collections.<String, Ink>emptyMap(), "maybe Gratz");
+        final Instance renumbered = new Snippet(Arrays.asList(new Instance(9, "Person"), place))
+                .renumbered().getInstances().get(1);
+        assertEquals(2, renumbered.getId());
+        assertEquals("maybe Gratz", renumbered.getNote());
+        assertNotEquals(place, place.withNote(null));
+        assertEquals("Graz", Describer.label(Schema.EMPTY, place));
+    }
+
+    @Test
+    public void editorKeepsNotes() throws Exception {
+        final Instance place = new Instance(1, "Location", Collections.singletonMap("name", "Graz"),
+                Collections.<String, Ink>emptyMap(), "maybe Gratz");
+        final Snippet snippet = new Snippet(Collections.singletonList(place));
+        SwingUtilities.invokeAndWait(() -> {
+            final SnippetPanel panel = new SnippetPanel(Schema.EMPTY);
+            panel.set(snippet);
+            try {
+                assertEquals(snippet, panel.get());
+                assertFalse(panel.isDirty());
+                panel.setEditable(false);
+                assertEquals(snippet, panel.get());
+            } catch(final InvalidInputException ex) {
+                throw new AssertionError(ex);
+            }
+        });
+    }
+
+    @Test
+    public void evidenceDialogEditsItsNote() throws Exception {
+        final Evidence evidence = new Evidence("1", "scan", Image.NONE, null,
+                Collections.<String, Object>emptyMap(), "torn", Snippet.EMPTY);
+        SwingUtilities.invokeAndWait(() -> {
+            final EvidencePanel panel = new EvidencePanel(Schema.EMPTY);
+            panel.set(evidence);
+            try {
+                assertEquals(evidence, panel.get());
+                assertFalse(panel.isDirty());
+                panel.set(evidence.withNote(null));
+                assertNull(panel.get().getNote());
+            } catch(final InvalidInputException ex) {
+                throw new AssertionError(ex);
+            }
+        });
     }
 }

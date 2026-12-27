@@ -3,36 +3,48 @@ package ahnung;
 import ahnung.evidence.Describer;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.NoteArea;
 import ahnung.graph.Decision;
 import ahnung.graph.InstanceKey;
 import betterswing.collections.ListModifications;
 import betterswing.collections.lists.ArrayListModel;
 import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
-import betterswing.editor.EditorDialog;
 import java.awt.BorderLayout;
 import java.awt.Component;
-import java.awt.GridLayout;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.SwingUtilities;
+
+import static ahnung.evidence.Describer.escape;
+import static ahnung.evidence.Describer.noteHtml;
 
 
 
 /**
- * Lists the manual merge decisions, to take some back.
+ * Lists the manual merge decisions, to take some back or write notes on them.
  */
 public class DecisionsPanel extends JPanel implements EditorComponent<List<Decision>> {
 
     private final Project project;
     private final ArrayListModel<Decision> decisions = new ArrayListModel<>();
     private final JList<Decision> lDecisions = new JList<>(decisions);
-    private final JButton btRemove = new JButton("－");
+    private final JButton btNote = Buttons.small("✎", "Write a note on the selected decisions, e.g. why");
+    private final JButton btRemove = Buttons.small("－", "Take the selected decisions back");
     private List<Decision> initial = new ArrayList<>();
 
 
@@ -48,22 +60,30 @@ public class DecisionsPanel extends JPanel implements EditorComponent<List<Decis
                     final Object value, final int index,
                     final boolean isSelected, final boolean cellHasFocus) {
                 return super.getListCellRendererComponent(list,
-                        describe((Decision)value), index, isSelected, cellHasFocus);
+                        describe((Decision)value, isSelected), index, isSelected, cellHasFocus);
             }
         });
         final JScrollPane scroll = new JScrollPane(lDecisions);
         scroll.setPreferredSize(new java.awt.Dimension(640, 300));
         add(scroll, BorderLayout.CENTER);
-        btRemove.setToolTipText("Remove");
         btRemove.addActionListener(e ->
                 ListModifications.remove(decisions, lDecisions.getSelectedIndices()));
-        final JPanel pControls = new JPanel(new GridLayout(0, 1));
-        pControls.add(btRemove);
-        final JPanel pEast = new JPanel(new BorderLayout());
-        pEast.add(pControls, BorderLayout.NORTH);
-        pEast.add(Help.button(Help.Topic.DECISIONS), BorderLayout.SOUTH);
+        btNote.addActionListener(e -> editNote());
+        lDecisions.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(final MouseEvent e) {
+                if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e) && btNote.isVisible()) {
+                    editNote();
+                }
+            }
+        });
+        add(Buttons.row(Arrays.asList(btNote, btRemove), Collections.<JButton>emptyList()), BorderLayout.SOUTH);
+
+        final JPanel pHeader = new JPanel(new BorderLayout(8, 0));
+        pHeader.add(new JLabel("What you decided is the same (≡) or not (≠):"), BorderLayout.CENTER);
+        pHeader.add(Help.button(Help.Topic.DECISIONS), BorderLayout.EAST);
         Help.install(this, Help.Topic.DECISIONS);
-        add(pEast, BorderLayout.EAST);
+        add(pHeader, BorderLayout.NORTH);
     }
 
 
@@ -77,16 +97,48 @@ public class DecisionsPanel extends JPanel implements EditorComponent<List<Decis
         return Describer.summary(project.getSchema(), instance) + " in " + evidence;
     }
 
-    private String describe(final Decision decision) {
-        return describe(decision.getFirst())
-                + (decision.getKind()==Decision.Kind.SAME ? "   ≡   " : "   ≠   ")
-                + describe(decision.getSecond());
+    /** @return with the note below */
+    private String describe(final Decision decision, final boolean selected) {
+        final StringBuilder html = new StringBuilder("<html>").append(escape(describe(decision.getFirst())))
+                .append(decision.getKind()==Decision.Kind.SAME ? " &nbsp; ≡ &nbsp; " : " &nbsp; ≠ &nbsp; ")
+                .append(escape(describe(decision.getSecond())));
+        if(decision.getNote() != null) {
+            html.append("<br>").append(selected ? "" : "<font color=\"#666666\">")
+                .append(noteHtml(decision.getNote())).append(selected ? "" : "</font>");
+        }
+        return html.append("</html>").toString();
+    }
+
+    /** One note for all selected: merging or separating several objects makes several decisions. */
+    private void editNote() {
+        final int[] indices = lDecisions.getSelectedIndices();
+        if(indices.length == 0) {
+            return;
+        }
+        final Set<String> notes = new HashSet<>();
+        for(final int index : indices) {
+            notes.add(decisions.get(index).getNote());
+        }
+        final String common = notes.size()==1 ? notes.iterator().next() : null;
+        final Confirmed<String> note = EditorDialog.showEditDialog(this, indices.length==1 ? "Note on the decision"
+                : "Note on " + indices.length + " decisions", new NoteArea(8, 40), common);
+        if(note.isPresent() && !Objects.equals(note.get(), common)) {
+            setNote(indices, note.get());
+        }
+    }
+
+    /** @param note nullable */
+    void setNote(final int[] indices, final String note) {
+        for(final int index : indices) {
+            decisions.set(index, decisions.get(index).withNote(note));
+        }
     }
 
 
 
     @Override
     public void setEditable(final boolean editable) {
+        btNote.setVisible(editable);
         btRemove.setVisible(editable);
     }
 

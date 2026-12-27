@@ -9,6 +9,35 @@
             <Property name="text" type="java.lang.String" value="File"/>
           </Properties>
           <SubComponents>
+            <MenuItem class="javax.swing.JMenuItem" name="miNew">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="New database&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="Creates a database and goes on with it"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onNew"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miOpen">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Open database&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="Closes this database and goes on with another one"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onOpen"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sAdd">
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miAdd">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Add images&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="Adds images from this computer as new evidence"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListAdd"/>
+              </Events>
+            </MenuItem>
             <MenuItem class="javax.swing.JMenuItem" name="miMatricula">
               <Properties>
                 <Property name="text" type="java.lang.String" value="Add from Matricula Online&#x2026;"/>
@@ -18,27 +47,79 @@
                 <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onMatricula"/>
               </Events>
             </MenuItem>
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sReport">
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miReport">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Export report&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="Writes everything in this database to a folder, to read in any browser"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onReport"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sLook">
+            </MenuItem>
+            <Menu class="javax.swing.JMenu" name="mLook">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Look and feel"/>
+              </Properties>
+            </Menu>
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sExit">
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miExit">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Exit"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onExit"/>
+              </Events>
+            </MenuItem>
           </SubComponents>
         </Menu>
-        <Menu class="javax.swing.JMenu" name="mAhnung">
+        <Menu class="javax.swing.JMenu" name="mEdit">
           <Properties>
-            <Property name="text" type="java.lang.String" value="Ahnung"/>
+            <Property name="text" type="java.lang.String" value="Edit"/>
           </Properties>
           <SubComponents>
             <MenuItem class="javax.swing.JMenuItem" name="miSchema">
               <Properties>
                 <Property name="text" type="java.lang.String" value="Edit schema&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="Types of evidence and objects, and their attributes"/>
               </Properties>
               <Events>
                 <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onSchema"/>
               </Events>
             </MenuItem>
-            <MenuItem class="javax.swing.JMenuItem" name="miDecisions">
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sMerge">
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miMerge">
               <Properties>
-                <Property name="text" type="java.lang.String" value="Manual decisions&#x2026;"/>
+                <Property name="text" type="java.lang.String" value="Merge selected&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="The selected entities are the same, even if their evidence conflicts"/>
               </Properties>
               <Events>
-                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onDecisions"/>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onMerge"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miSeparate">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Separate&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="Some objects merged into the selected entity are something else"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onSeparate"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sFind">
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miFind">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Find"/>
+                <Property name="toolTipText" type="java.lang.String" value="Goes to the search field"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onFind"/>
               </Events>
             </MenuItem>
           </SubComponents>
@@ -56,6 +137,24 @@
                 <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onConflicts"/>
               </Events>
             </MenuItem>
+            <MenuItem class="javax.swing.JCheckBoxMenuItem" name="miMatches">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Possible matches"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onMatches"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sDecisions">
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miDecisions">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Manual decisions&#x2026;"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onDecisions"/>
+              </Events>
+            </MenuItem>
           </SubComponents>
         </Menu>
         <Menu class="javax.swing.JMenu" name="mHelp">
@@ -69,6 +168,14 @@
               </Properties>
               <Events>
                 <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onHelp"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miAbout">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="About"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onAbout"/>
               </Events>
             </MenuItem>
           </SubComponents>
@@ -118,7 +225,9 @@
             </Constraint>
           </Constraints>
 
-          <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout"/>
+          <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout">
+            <Property name="verticalGap" type="int" value="4"/>
+          </Layout>
           <SubComponents>
             <Component class="javax.swing.JComboBox" name="cbEvidenceFilter">
               <Properties>
@@ -160,72 +269,92 @@
                 </Component>
               </SubComponents>
             </Container>
-            <Container class="javax.swing.JPanel" name="pEvidenceListControls">
+            <Container class="javax.swing.JPanel" name="pEvidenceListBelow">
               <Constraints>
                 <Constraint layoutClass="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout" value="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout$BorderConstraintsDescription">
-                  <BorderConstraints direction="East"/>
+                  <BorderConstraints direction="South"/>
                 </Constraint>
               </Constraints>
 
-              <Layout class="org.netbeans.modules.form.compat2.layouts.DesignGridLayout">
-                <Property name="columns" type="int" value="1"/>
-                <Property name="rows" type="int" value="0"/>
-              </Layout>
+              <Layout class="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout"/>
               <SubComponents>
-                <Component class="javax.swing.JButton" name="btEvidenceListAdd">
-                  <Properties>
-                    <Property name="text" type="java.lang.String" value="&#xff0b;"/>
-                    <Property name="toolTipText" type="java.lang.String" value="Add"/>
-                  </Properties>
-                  <Events>
-                    <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListAdd"/>
-                  </Events>
-                </Component>
-                <Component class="javax.swing.JButton" name="btEvidenceListUp">
-                  <Properties>
-                    <Property name="text" type="java.lang.String" value="&#x2c4;"/>
-                    <Property name="toolTipText" type="java.lang.String" value="Up"/>
-                  </Properties>
-                  <Events>
-                    <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListUp"/>
-                  </Events>
-                </Component>
-                <Component class="javax.swing.JButton" name="btEvidenceListEdit">
-                  <Properties>
-                    <Property name="text" type="java.lang.String" value="&#x270e;"/>
-                    <Property name="toolTipText" type="java.lang.String" value="Edit"/>
-                  </Properties>
-                  <Events>
-                    <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListEdit"/>
-                  </Events>
-                </Component>
-                <Component class="javax.swing.JButton" name="btEvidenceListView">
-                  <Properties>
-                    <Property name="text" type="java.lang.String" value="👁" containsInvalidXMLChars="true"/>
-                    <Property name="toolTipText" type="java.lang.String" value="View"/>
-                  </Properties>
-                  <Events>
-                    <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListView"/>
-                  </Events>
-                </Component>
-                <Component class="javax.swing.JButton" name="btEvidenceListDown">
-                  <Properties>
-                    <Property name="text" type="java.lang.String" value="&#x2c5;"/>
-                    <Property name="toolTipText" type="java.lang.String" value="Down"/>
-                  </Properties>
-                  <Events>
-                    <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListDown"/>
-                  </Events>
-                </Component>
-                <Component class="javax.swing.JButton" name="btEvidenceListRemove">
-                  <Properties>
-                    <Property name="text" type="java.lang.String" value="&#xff0d;"/>
-                    <Property name="toolTipText" type="java.lang.String" value="Remove"/>
-                  </Properties>
-                  <Events>
-                    <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListRemove"/>
-                  </Events>
-                </Component>
+                <Container class="javax.swing.JPanel" name="pEvidenceListControls">
+                  <Constraints>
+                    <Constraint layoutClass="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout" value="org.netbeans.modules.form.compat2.layouts.DesignBorderLayout$BorderConstraintsDescription">
+                      <BorderConstraints direction="West"/>
+                    </Constraint>
+                  </Constraints>
+
+                  <Layout class="org.netbeans.modules.form.compat2.layouts.DesignGridLayout">
+                    <Property name="columns" type="int" value="0"/>
+                    <Property name="horizontalGap" type="int" value="2"/>
+                    <Property name="rows" type="int" value="1"/>
+                  </Layout>
+                  <SubComponents>
+                    <Component class="javax.swing.JButton" name="btEvidenceListAdd">
+                      <Properties>
+                        <Property name="text" type="java.lang.String" value="&#xff0b;"/>
+                        <Property name="toolTipText" type="java.lang.String" value="Add images"/>
+                        <Property name="margin" type="java.awt.Insets" editor="org.netbeans.beaninfo.editors.InsetsEditor">
+                          <Insets value="[1, 6, 1, 6]"/>
+                        </Property>
+                      </Properties>
+                      <Events>
+                        <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListAdd"/>
+                      </Events>
+                    </Component>
+                    <Component class="javax.swing.JButton" name="btEvidenceListEdit">
+                      <Properties>
+                        <Property name="text" type="java.lang.String" value="&#x270e;"/>
+                        <Property name="toolTipText" type="java.lang.String" value="Edit (Enter)"/>
+                        <Property name="margin" type="java.awt.Insets" editor="org.netbeans.beaninfo.editors.InsetsEditor">
+                          <Insets value="[1, 6, 1, 6]"/>
+                        </Property>
+                      </Properties>
+                      <Events>
+                        <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListEdit"/>
+                      </Events>
+                    </Component>
+                    <Component class="javax.swing.JButton" name="btEvidenceListRemove">
+                      <Properties>
+                        <Property name="text" type="java.lang.String" value="&#xff0d;"/>
+                        <Property name="toolTipText" type="java.lang.String" value="Remove (Delete)"/>
+                        <Property name="margin" type="java.awt.Insets" editor="org.netbeans.beaninfo.editors.InsetsEditor">
+                          <Insets value="[1, 6, 1, 6]"/>
+                        </Property>
+                      </Properties>
+                      <Events>
+                        <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListRemove"/>
+                      </Events>
+                    </Component>
+                    <Component class="javax.swing.JLabel" name="lEvidenceListGap">
+                    </Component>
+                    <Component class="javax.swing.JButton" name="btEvidenceListUp">
+                      <Properties>
+                        <Property name="text" type="java.lang.String" value="&#x2c4;"/>
+                        <Property name="toolTipText" type="java.lang.String" value="Up"/>
+                        <Property name="margin" type="java.awt.Insets" editor="org.netbeans.beaninfo.editors.InsetsEditor">
+                          <Insets value="[1, 6, 1, 6]"/>
+                        </Property>
+                      </Properties>
+                      <Events>
+                        <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListUp"/>
+                      </Events>
+                    </Component>
+                    <Component class="javax.swing.JButton" name="btEvidenceListDown">
+                      <Properties>
+                        <Property name="text" type="java.lang.String" value="&#x2c5;"/>
+                        <Property name="toolTipText" type="java.lang.String" value="Down"/>
+                        <Property name="margin" type="java.awt.Insets" editor="org.netbeans.beaninfo.editors.InsetsEditor">
+                          <Insets value="[1, 6, 1, 6]"/>
+                        </Property>
+                      </Properties>
+                      <Events>
+                        <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onEvidenceListDown"/>
+                      </Events>
+                    </Component>
+                  </SubComponents>
+                </Container>
               </SubComponents>
             </Container>
           </SubComponents>

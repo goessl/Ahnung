@@ -68,7 +68,7 @@ public class ImageFilesTest {
         assertEquals(new Color(0x102030), new Color(written(transparent).getRGB(1, 0)));
     }
 
-    /** @return the color in the middle of the preview, once it's loaded */
+    /** @return the colour in the middle of the preview, once it's loaded */
     private static Color preview(final ThumbnailCache cache, final Image image) throws Exception {
         final CountDownLatch loaded = new CountDownLatch(1);
         final Icon[] icon = new Icon[1];

@@ -69,7 +69,7 @@ public class FilteredListModelTest {
     public void passesChangesOnPrecisely() {
         source.set(2, "a2'");          //stays shown
         source.set(1, "a1'");          //now shown
-        source.set(0, "b0");           //not shown anymore
+        source.set(0, "b0");           //not shown any more
         source.set(3, "b3");           //still not shown
         assertEquals(Arrays.asList("~1-1", "+1-1", "-0-0"), events);
         assertEquals(Arrays.asList("a1'", "a2'", "a3"), shown());

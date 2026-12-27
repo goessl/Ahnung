@@ -1,5 +1,6 @@
 package ahnung.schema;
 
+import ahnung.Question;
 import java.awt.Component;
 import java.io.File;
 import java.io.IOException;
@@ -84,9 +85,7 @@ final class SchemaFiles {
         if(chooser.getFileFilter()==FILE_FILTER && !FILE_FILTER.accept(file)) {
             file = new File(file.getPath() + "." + SUFFIX);
         }
-        if(file.exists() && JOptionPane.showConfirmDialog(parent,
-                file.getName() + " exists, replace it?", "Export schema",
-                JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) {
+        if(file.exists() && !Question.confirmReplace(parent, "Export schema", file.getName())) {
             return;
         }
         try {

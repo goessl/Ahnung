@@ -14,7 +14,7 @@ import java.util.Map;
 
 
 /**
- * Shows marked ink over the image: all of it in one color, the selected
+ * Shows marked ink over the image: all of it in one colour, the selected
  * value's in another.
  */
 public class InkLayer extends Layer {

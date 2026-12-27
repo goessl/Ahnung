@@ -1,5 +1,7 @@
 package ahnung.evidence;
 
+import ahnung.Buttons;
+import ahnung.EditorDialog;
 import ahnung.Help;
 import ahnung.schema.Attribute;
 import ahnung.schema.Primitive;
@@ -9,12 +11,12 @@ import ahnung.schema.Type;
 import betterswing.blobs.ImmutableFileBlob;
 import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
-import betterswing.editor.EditorDialog;
 import betterswing.editor.InvalidInputException;
 import betterswing.localdate.NullableLocalDateField;
 import betterswing.localdate.NullableLocalDateFormatter;
 import betterswing.text.NullableTextField;
 import java.awt.BorderLayout;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
@@ -39,11 +41,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -62,18 +64,19 @@ import javax.swing.SwingUtilities;
 /**
  * What an evidence is: its name, image and evidence type with the type's
  * values, a form like the object form; the image is shown in the evidence
- * dialog behind it. Required attributes ({@code Text!}) are marked and must
- * be entered. Below them the evidence's own attributes, those its type
- * hasn't got, e.g. a note only this evidence has: added with
- * "＋ Attribute…", without changing the schema. Nothing is filled in or
- * suggested: everything is read from the evidence.
+ * dialog. Required attributes ({@code Text!}) are marked and must be entered.
+ * Below them the evidence's own attributes, those its type hasn't got, e.g.
+ * who took the photo: added with "＋ Attribute…", without changing the schema.
+ * Nothing is filled in or suggested: everything is read from the evidence.
  * <p>
  * They are entered completely when the evidence is added and corrected later
  * only on purpose ({@link #showCorrectDialog}): the knowledge deduced from the
- * evidence relies on them.
+ * evidence relies on them. So the evidence dialog shows them locked, only the
+ * note below them can always be written.
  */
 public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence> {
 
+    private static final Color MISSING = new Color(0xbe, 0, 0);
     private static final Object NONE = new Object() {
         @Override
         public String toString() {
@@ -113,13 +116,16 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
 
 
     private final Schema schema;
+    /** in the evidence dialog, not in one of its own */
+    private final boolean embedded;
     private Evidence initial = null;
-    /** the image shown behind, null until {@link #set} */
+    /** null until {@link #set} */
     private Image image = null;
+    private Consumer<Image> imageListener = loaded -> { };
 
     private final JTextField tfName = new JTextField(20);
     private final JButton btLoad = new JButton("📂");
-    /** load and help, only when editing */
+    private final JButton btSave = new JButton("💾");
     private final JPanel pButtons = new JPanel(new GridLayout(1, 0));
     private final JPanel pName = new JPanel(new BorderLayout(4, 0));
     private final JComboBox<Object> cbType;
@@ -127,36 +133,51 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
     private final List<ValueRow> rows = new ArrayList<>();
     /** values entered per type while the dialog is open: switching back keeps them */
     private final Map<String, Map<String, Object>> entered = new HashMap<>();
-    /** the evidence's own attributes, those the shown type hasn't got, in their order: Text or Date */
+    /** the evidence's own attributes, those the shown type hasn't got, in their order */
     private final Map<String, Primitive> own = new LinkedHashMap<>();
     /** the values of the own attributes; they stay when the type changes */
     private final Map<String, Object> ownValues = new HashMap<>();
+    /** only shown when embedded */
+    private final NoteArea taNote = new NoteArea(3, 12);
     /** attribute whose field gets the focus when the form is shown next */
     private String focusAttribute = null;
     /** a {@link Type} or {@link #NONE} */
     private Object shownType = NONE;
     private boolean editable = true;
+    /** only the note can be edited */
+    private boolean locked = false;
     private boolean adjusting = false;
 
 
 
     /**
+     * In a dialog of its own, without the note.
+     *
      * @param schema schema with the evidence types
      */
     public NameAndTypePanel(final Schema schema) throws NullPointerException {
+        this(schema, false);
+    }
+
+    /**
+     * @param schema schema with the evidence types
+     * @param embedded whether it's part of the evidence dialog, with the note
+     */
+    NameAndTypePanel(final Schema schema, final boolean embedded) throws NullPointerException {
         super(new BorderLayout());
         this.schema = Objects.requireNonNull(schema);
+        this.embedded = embedded;
 
-        tfName.setToolTipText("File name");
         btLoad.setToolTipText("Load another image");
         btLoad.addActionListener(e -> {
             for(final ImmutableFileBlob file : ImageFiles.chooseImages(this, false)) {
                 tfName.setText(Objects.toString(file.getFileName(), ""));
                 image = Image.of(file);
+                imageListener.accept(image);
             }
         });
-        pButtons.add(btLoad);
-        pButtons.add(Help.button(Help.Topic.ADDING));
+        btSave.setToolTipText("Save the image as file");
+        btSave.addActionListener(e -> ImageFiles.save(this, tfName.getText(), image));
         pName.add(tfName, BorderLayout.CENTER);
         pName.add(pButtons, BorderLayout.EAST);
 
@@ -274,10 +295,19 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
 
     /**
      * Shows the name and the form of the shown type: one row per attribute,
-     * then the evidence's own attributes. Viewing shows only the values the
-     * evidence has, like the object form.
+     * then the evidence's own attributes and the note. If they can't be
+     * entered only the values the evidence has, like the object form, and the
+     * required ones that are missing.
      */
     private void showForm() {
+        final boolean entering = isEntering();
+        tfName.setEditable(entering);
+        tfName.setToolTipText(entering ? "File name" : tfName.getText());
+        pButtons.removeAll();
+        pButtons.add(entering ? btLoad : btSave);
+        if(!embedded) {
+            pButtons.add(Help.button(Help.Topic.ADDING));
+        }
         rows.clear();
         pForm.removeAll();
         final GridBagConstraints c = new GridBagConstraints();
@@ -285,10 +315,11 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
         c.anchor = GridBagConstraints.LINE_START;
         c.gridy = 0;
         addRow(pForm, c, new JLabel("Name"), pName);
-        if(editable) {
+        if(entering) {
             addRow(pForm, c, new JLabel("Type"), cbType);
-        } else if(shownType instanceof Type) {
-            final JTextField tfType = new JTextField(((Type)shownType).getName());
+        } else {
+            final JTextField tfType = new JTextField(shownType instanceof Type
+                    ? ((Type)shownType).getName() : String.valueOf(shownType));
             tfType.setEditable(false);
             addRow(pForm, c, new JLabel("Type"), tfType);
         }
@@ -298,18 +329,22 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
                     Collections.<String, Object>emptyMap());
             for(final Attribute attribute : type.getAttributes()) {
                 final Object value = values.get(attribute.getName());
-                if(!editable && Attribute.isMissing(value)) {
+                final boolean missing = !entering && Attribute.isMissing(value);
+                if(missing && !attribute.isRequired()) {
                     continue; //a summary: what the evidence states
                 }
-                final boolean marked = editable && attribute.isRequired();
+                final boolean marked = attribute.isRequired() && (entering || missing);
                 final JLabel label = new JLabel(attribute.getName() + (marked ? " *" : ""));
                 //a value of another kind, e.g. text after the attribute became a date, stays as it is
-                final Primitive kind = value!=null ? Primitive.ofValue(value)
-                        : attribute.getPrimitive()==Primitive.DATE ? Primitive.DATE : Primitive.TEXT;
+                final Primitive kind = value!=null ? Primitive.ofValue(value) : attribute.getPrimitive();
                 label.setToolTipText(attribute.describe() + (attribute.accepts(value) ? ""
                         : ", but the value is " + kind.toString().toLowerCase(Locale.ROOT)));
                 if(marked) {
                     label.setFont(label.getFont().deriveFont(Font.BOLD));
+                }
+                if(missing) {
+                    label.setForeground(MISSING);
+                    label.setToolTipText("Required, but missing");
                 }
                 final ValueRow row = createRow(attribute.getName(), kind, value, attribute.isRequired(), false);
                 label.setLabelFor(row.component);
@@ -323,7 +358,7 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
         for(final Map.Entry<String, Primitive> attribute : own.entrySet()) {
             final String name = attribute.getKey();
             final Object value = ownValues.get(name);
-            if(!editable && Attribute.isMissing(value)) {
+            if(!entering && Attribute.isMissing(value)) {
                 continue;
             }
             if(!separated) { //the type's attributes above a line
@@ -341,8 +376,8 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
             label.setLabelFor(row.component);
             rows.add(row);
             JComponent component = row.component;
-            if(editable) {
-                final JButton btRemove = smallButton("－", "Remove the attribute " + name);
+            if(entering) {
+                final JButton btRemove = Buttons.small("－", "Remove the attribute " + name);
                 btRemove.addActionListener(e -> onRemoveAttribute(name));
                 component = new JPanel(new BorderLayout(4, 0));
                 component.add(row.component, BorderLayout.CENTER);
@@ -354,13 +389,17 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
             }
         }
         focusAttribute = null;
-        if(editable) {
-            final JButton btAttribute = smallButton("＋ Attribute…",
+        if(entering) {
+            final JButton btAttribute = Buttons.small("＋ Attribute…",
                     "Add an attribute the type hasn't got, to this evidence only");
             btAttribute.addActionListener(e -> onAddAttribute());
             c.gridx = 1;
             c.fill = GridBagConstraints.NONE;
             pForm.add(btAttribute, c);
+            ++c.gridy;
+        }
+        if(embedded && (editable || taNote.get()!=null)) {
+            addRow(pForm, c, new JLabel("Note"), taNote);
         }
         pForm.revalidate();
         pForm.repaint();
@@ -368,13 +407,6 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
         if(focus != null) {
             SwingUtilities.invokeLater(focus::requestFocusInWindow);
         }
-    }
-
-    private static JButton smallButton(final String text, final String toolTip) {
-        final JButton button = new JButton(text);
-        button.setMargin(new Insets(1, 4, 1, 4));
-        button.setToolTipText(toolTip);
-        return button;
     }
 
     /** Asks for the name and kind of an attribute of this evidence only, not of its type. */
@@ -430,8 +462,8 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
      * form, at least as wide, and on the screen.
      */
     private void fitWindow() {
-        final Window window = SwingUtilities.getWindowAncestor(this);
-        if(window==null || !window.isShowing() || !editable) {
+        final Window window = embedded ? null : SwingUtilities.getWindowAncestor(this);
+        if(window==null || !window.isShowing()) {
             return;
         }
         final Dimension preferred = window.getPreferredSize();
@@ -451,23 +483,19 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
         window.validate();
     }
 
-    /** @param kind Text or Date, whatever the attribute says: the value's kind if there is one */
+    /** @param kind the value's if there is one, whatever the attribute says */
     private ValueRow createRow(final String name, final Primitive kind, final Object value,
                                final boolean required, final boolean own) {
         if(kind == Primitive.DATE) {
             final NullableLocalDateField df = new NullableLocalDateField(
                     value instanceof LocalDate ? (LocalDate)value : null);
-            df.setToolTipText("dd.MM.yyyy" + (required ? ", required" : ", empty if unknown"));
-            df.setEditable(editable);
+            df.setToolTipText(!isEntering() ? tip(value)
+                    : "dd.MM.yyyy" + (required ? ", required" : ", empty if unknown"));
+            df.setEditable(isEntering());
             final NullableLocalDateFormatter quiet = new NullableLocalDateFormatter();
             return new ValueRow(name, required, own, df, strict -> {
                 if(strict) {
-                    try {
-                        return df.get();
-                    } catch(final InvalidInputException ex) {
-                        throw new InvalidInputException("Invalid date for the evidence's "
-                                + name + ", use dd.MM.yyyy", df, ex);
-                    }
+                    return DateFields.get(df, "the evidence's " + name);
                 }
                 try {
                     return quiet.stringToValue(df.getText());
@@ -476,15 +504,35 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
                 }
             });
         }
-        final NullableTextField tf = new NullableTextField(value instanceof String ? (String)value : null, 14);
-        tf.setEditable(editable);
-        if(required) {
-            tf.setToolTipText("Required");
+        if(kind == Primitive.NUMBER) {
+            final NumberField nf = new NumberField(value instanceof Long ? (Long)value : null);
+            nf.setToolTipText(!isEntering() ? tip(value)
+                    : "Whole number" + (required ? ", required" : ", empty if unknown"));
+            nf.setEditable(isEntering());
+            return new ValueRow(name, required, own, nf, strict -> {
+                try {
+                    return nf.get("the evidence's " + name);
+                } catch(final InvalidInputException ex) {
+                    if(strict) {
+                        throw ex;
+                    }
+                    return null;
+                }
+            });
         }
+        final NullableTextField tf = new NullableTextField(value instanceof String ? (String)value : null, 14);
+        tf.setCaretPosition(0); //shows the start of a long one
+        tf.setEditable(isEntering());
+        tf.setToolTipText(!isEntering() ? tip(value) : required ? "Required" : null);
         return new ValueRow(name, required, own, tf, strict -> tf.get());
     }
 
-    /** @return the shown values, null ones left out; invalid dates count as missing */
+    /** @return the whole value, the field may be too narrow for it */
+    private static String tip(final Object value) {
+        return value!=null ? Describer.formatValue(value) : null;
+    }
+
+    /** @return the shown values, null ones left out; invalid ones count as missing */
     private Map<String, Object> read() {
         try {
             return readChecked(false);
@@ -507,38 +555,77 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
     /** @param values the shown values: of the shown type's attributes and the own ones */
     private Evidence entered(final Map<String, Object> values) {
         return initial.withName(tfName.getText().trim().isEmpty() ? null : tfName.getText()).withImage(image)
-                .withType(shownType instanceof Type ? ((Type)shownType).getName() : null, values);
+                .withType(shownType instanceof Type ? ((Type)shownType).getName() : null, values)
+                .withNote(embedded ? taNote.get() : initial.getNote());
+    }
+
+    /** @return the evidence as shown, not checked: invalid values count as missing */
+    Evidence getShown() {
+        return locked ? initial.withNote(taNote.get()) : entered(read());
     }
 
 
+
+    /** @return whether name and type can be entered, not only the note */
+    private boolean isEntering() {
+        return editable && !locked;
+    }
 
     /** Viewing shows only what the evidence has, like the object form. */
     @Override
     public void setEditable(final boolean editable) {
         remember();
         this.editable = editable;
-        tfName.setEditable(editable);
-        pButtons.setVisible(editable);
+        taNote.setEditable(editable);
         showForm();
+    }
+
+    /** @param locked whether only the note can be edited: name and type were entered before */
+    void setLocked(final boolean locked) {
+        remember();
+        this.locked = locked;
+        showForm();
+    }
+
+    /** @param listener gets the image when another one is loaded */
+    void setImageListener(final Consumer<Image> listener) {
+        this.imageListener = Objects.requireNonNull(listener);
+    }
+
+    /** Puts the focus where to start entering: the type, else the first required value missing. */
+    void focusStart() {
+        JComponent start = tfName;
+        if(shownType==NONE && cbType.getItemCount()>1) {
+            start = cbType;
+        } else {
+            final Map<String, Object> values = read();
+            for(final ValueRow row : rows) {
+                if(row.required && Attribute.isMissing(values.get(row.name))) {
+                    start = row.component;
+                    break;
+                }
+            }
+        }
+        start.requestFocusInWindow();
     }
 
     /** Compares without checking required values: incomplete isn't changed. */
     @Override
     public boolean isDirty() {
-        if(initial==null || image==null) {
-            return false;
-        }
-        return !entered(read()).equals(initial);
+        return initial!=null && !getShown().equals(initial);
     }
 
     /**
-     * @return the evidence with the entered name, image, type and values; its
-     *         objects as they were set
-     * @throws InvalidInputException if a date is invalid or a required value
+     * @return the evidence with the entered name, image, type, values and
+     *         note; its objects as they were set
+     * @throws InvalidInputException if a value is invalid or a required one
      *         is missing
      */
     @Override
     public Evidence get() throws InvalidInputException {
+        if(locked) {
+            return getShown();
+        }
         final Evidence evidence = entered(readChecked(true));
         for(final ValueRow row : rows) {
             if(row.required && Attribute.isMissing(evidence.getValues().get(row.name))) {
@@ -556,7 +643,9 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
     public void set(final Evidence evidence) {
         initial = Objects.requireNonNull(evidence);
         tfName.setText(Objects.toString(evidence.getName(), ""));
+        tfName.setCaretPosition(0);
         image = evidence.getImage();
+        taNote.set(evidence.getNote());
         entered.clear();
         own.clear();
         ownValues.clear();
@@ -619,45 +708,25 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
         return value!=null ? '"' + Describer.formatValue(value) + '"' : "—";
     }
 
-    private static NameAndTypePanel dialogPanel(final Schema schema) {
-        final NameAndTypePanel panel = new NameAndTypePanel(schema);
-        panel.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
-        Help.install(panel, Help.Topic.ADDING);
-        return panel;
-    }
-
-    /**
-     * Enters name and type of new evidence.
-     *
-     * @param parent the dialog is centered on it, e.g. beside the image
-     */
-    public static Confirmed<Evidence>
-        showCreateDialog(final Component parent, final Schema schema, final Evidence initial) {
-        return EditorDialog.showCreateDialog(parent, "Name and type: " + initial,
-                dialogPanel(schema), initial);
-    }
-
-    /** Shows name and type as a form, only what the evidence has. */
-    public static void showViewDialog(final Component parent, final Schema schema, final Evidence evidence) {
-        EditorDialog.showViewDialog(parent, "Name and type: " + evidence, dialogPanel(schema), evidence);
-    }
-
     /**
      * Lets the user correct name, image, type and values, and makes them
      * confirm every change: it was entered from the evidence when it was
      * added.
      *
+     * @param parent the dialog is centred on it, e.g. beside the image
      * @param stored the evidence as stored
      * @param shown what to show, e.g. an earlier correction
-     * @return the corrected evidence, as stored if changed back; empty if
-     *         cancelled
+     * @return the corrected evidence, with the note of what was shown; empty
+     *         if cancelled
      */
     public static Confirmed<Evidence>
         showCorrectDialog(final Component parent, final Schema schema,
                           final Evidence stored, final Evidence shown) {
         Evidence current = shown;
         while(true) {
-            final NameAndTypePanel panel = dialogPanel(schema);
+            final NameAndTypePanel panel = new NameAndTypePanel(schema);
+            panel.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
+            Help.install(panel, Help.Topic.ADDING);
             panel.set(current);
             final Confirmed<Evidence> edited = EditorDialog.showEditDialog(parent,
                     "Correct name and type: " + stored, panel);
@@ -667,7 +736,7 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
             current = edited.get();
             final List<String> changes = changes(stored, current);
             if(changes.isEmpty()) {
-                return new Confirmed<>(stored);
+                return new Confirmed<>(stored.withNote(current.getNote()));
             }
             final Boolean confirmed = confirm(parent, stored, changes);
             if(confirmed == null) {
@@ -688,17 +757,13 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
         final JTextArea taChanges = new JTextArea(list.toString().trim(),
                 Math.min(10, changes.size()), 50);
         taChanges.setEditable(false);
-        final JCheckBox cbChecked = new JCheckBox("I checked this against the evidence itself");
         final JButton btCorrect = new JButton("Correct");
         final JButton btBack = new JButton("Back");
         final JButton btCancel = new JButton("Cancel");
-        btCorrect.setEnabled(false);
-        cbChecked.addItemListener(e -> btCorrect.setEnabled(cbChecked.isSelected()));
         final Object[] message = {
             "Name and type were entered from " + stored + " when it was added,\n"
                 + "everything deduced from it relies on them. Correct only mistakes:",
-            new JScrollPane(taChanges),
-            cbChecked
+            new JScrollPane(taChanges)
         };
         final JOptionPane pane = new JOptionPane(message, JOptionPane.WARNING_MESSAGE,
                 JOptionPane.DEFAULT_OPTION, null, new Object[]{btCorrect, btBack, btCancel}, btBack);

@@ -94,7 +94,7 @@ public class Layer {
     /**
      * Draws a part of a bitmap's image zoomed out. Java2D would convert all
      * its pixels to 32 bit first: slow, and hundreds of MB for a large scan.
-     * So only the pixels seen are read, the same ones: at the centers of the
+     * So only the pixels seen are read, the same ones: at the centres of the
      * screen pixels.
      */
     private static void drawSampled(final Graphics2D g, final BufferedImage image, final int x, final int y,

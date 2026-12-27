@@ -1,66 +1,153 @@
+<img src="doc/icon.png" alt="" width="120" align="right">
+
 # Ahnung
 
-Finds out what many documents say together. You collect **evidence**, e.g.
-scans of church records, and write down what each one states. Ahnung merges
-it into one **graph** of what is known, and always shows which evidence says
-so. Made for genealogy, but what evidence and objects there are is up to you.
+**Evidence-driven palaeography and knowledge deduction: from the ink on the
+paper to a graph of what is known.**
 
-![The main window: evidence on the left, the graph of what it states on the right](doc/main.png)
+You read your documents and enter what each one states. Ahnung deduces the rest:
+it finds the same people, events and places in all of them, joins them into one
+graph, and shows where your sources contradict each other. Every value leads
+back to the document stating it, down to the ink on the paper.
 
-For example, a baptism record states that Paul Huber was born on 2 January
-1820, and a marriage record that Paul Huber, a weaver, married Theresia Moser
-in 1845. Both agree on his name and nothing contradicts, so the graph has one
-Paul Huber, with his birth, his occupation and his wife. A death record giving
-him another religion contradicts: it stays apart until you decide that it's him
-too, and then both religions are shown in red, each with its evidence.
+**[Download](https://github.com/goessl/Ahnung/releases/latest)** ·
+[Get started](#get-started) ·
+[All windows at a glance](doc/sitemap.png) ·
+[Roadmap](#roadmap)
 
-## How it works
+> **Ahnung is still experimental.** It works, but until version 1.0 anything may
+> change, and a new version may not open the databases of an older one. Keep the
+> version you made a database with for as long as you need it.
 
-1. **Add evidence**: images from your computer, or scans downloaded from
-   [Matricula Online](https://data.matricula-online.eu) by their page's
-   address. Each has a type and attributes saying what it is, e.g. a church
-   record with parish and page.
-2. **Describe it**: enter the objects it states beside the image, e.g. persons,
-   events and places, with their attributes and how they refer to each other. A
-   small graph shows what this evidence says on its own.
-3. **Mark the ink** if you like: the handwriting stating a value can be marked
-   on the image, pixel by pixel. It is detected in the part of the image you
-   select, and there are tools to correct it by hand.
-4. **Look at the graph**: objects of different evidence are merged
-   automatically if they have the same type, agree on a text or date, and
-   nothing contradicts.
-5. **Review it**: contradictions are listed. Correct the evidence, or merge and
-   separate objects by hand; these decisions are kept and can be taken back.
+![The main window: documents on the left, the graph deduced from them on the right](doc/main.png)
 
-The **schema** defines the types of evidence and objects and their attributes.
-It can be edited in the program at any time, and imported from a file. The
-folder [`schemas`](schemas) has two to start with: `Genealogy.schema` with the
-few types most evidence needs, and `Gramps.schema` with more detail, after the
-data model of [Gramps](https://gramps-project.org).
+## Why Ahnung?
 
-Everything, images too, is stored in one [HSQLDB](https://hsqldb.org) database,
-in files on your computer or on a server.
-[All windows at a glance](doc/sitemap.png)
+- **No knowledge without evidence.** You never edit the knowledge itself, only
+  what a document states. The graph is deduced from that, anew with every change.
+- **Contradictions come to light.** Nothing is overwritten: where documents
+  disagree, you see every version, each with its evidence.
+- **Clear rules, no AI.** Ahnung merges by a few fixed rules and tells why, for
+  every box in the graph. You have the last word.
+- **For any subject.** Made for genealogy, but you define what there is and how
+  it relates: just as well for historical research, forensics or investigations.
+- **Free, offline, yours.** One open source file that only needs Java, no
+  account. Your documents never leave your computer.
 
-## Run
+## Features
+
+### Palaeography: every value has its ink
+
+![A document and what it states: the ink of the forename is red, that of the other values blue](doc/evidence.png)
+
+- **Mark the handwriting** stating a value, pixel by pixel. Click ink to get to
+  its value, or a value to see its ink.
+- **Detect ink automatically**: select a word, and its ink is found by brightness
+  or colour, even on stained paper.
+- **Correct it** like in an image editor, with lasso, wand, pen and eraser, and
+  check it for specks and gaps.
+
+![Detecting the ink of a word](doc/ink.png)
+
+### Deduction: one graph from all documents
+
+- **Merges automatically** what agrees and doesn't contradict.
+- **Lists conflicts**, e.g. two birth dates of one person.
+- **Suggests possible matches**, like Huber and Hueber, and leaves them to you.
+- **Merge and separate by hand**, with a note why; you can always take it back.
+- **Search and explore**: from every value to its evidence, showing only the
+  types you need, in the colours you like.
+
+### From the archive to the report
+
+- **Add images**, or scans of church records straight from
+  [Matricula Online](https://data.matricula-online.eu).
+- **Use your own structure** of types and attributes, or one of the two for
+  genealogy that come with Ahnung.
+- **Export a complete report** to read in any browser, print or pass on: every
+  value with its evidence, all documents, notes, decisions and open questions.
+
+## How it deduces
+
+A baptism record states that Paul Huber was born on 2 January 1820. A marriage
+record states that Paul Huber, a weaver, married Theresia Moser in 1845. They
+agree on his name and nothing contradicts, so the graph has one Paul Huber, with
+his birth, his occupation and his wife: **more than any of the documents says.**
+
+A death record gives him another religion. That contradicts, so it stays apart
+until you decide that it's him too. Then both religions are shown in red, each
+with its evidence.
+
+Objects of different documents are taken for the same if they have the same
+type, agree on at least one text, number or date, and nothing contradicts,
+neither in them nor in what they refer to. You define what identifies: agreeing
+on what many share, like a religion, says nothing, while two marriages of the
+same groom are one, unless their dates or brides differ.
+
+## Get started
 
 1. Install [Java](https://adoptium.net/temurin/releases/) 8 or later if you
    don't have it yet; the default settings will do.
-2. Download `Ahnung-all.jar` and `Genealogy.schema` from the
-   [latest release](https://github.com/goessl/Ahnung/releases/latest). There
-   is nothing to install.
+2. Download `Ahnung-all.jar` and `genealogy.schema` from the
+   [latest release](https://github.com/goessl/Ahnung/releases/latest).
 3. Double click `Ahnung-all.jar`. If nothing opens, run
    `java -jar Ahnung-all.jar` in a terminal.
-
-Then, to start:
-
-1. Choose *Create new* and a file for the database. It consists of several files
-   of that name; to back it up, close Ahnung and copy all of them.
-2. Import the types to start with: *Ahnung › Edit schema… › Import…*, choose
-   `Genealogy.schema`, then *OK*.
-3. Add images with *＋*, or a scan with *File › Add from Matricula Online…*
+4. Choose *Create new…* and enter a name for your database.
+5. Import the types to start with: *Edit › Edit schema… › Import…*, choose
+   `genealogy.schema`, then *OK*. Or add your own there.
+6. Add images with *File › Add images…*, or a scan with *File › Add from
+   Matricula Online…*, and enter what they state.
 
 F1 opens the help, which explains everything in detail.
+
+Everything, images too, is stored in one folder, an [HSQLDB](https://hsqldb.org)
+database. To back it up, close Ahnung and copy the folder. The files aren't
+encrypted: keep sensitive ones on an encrypted drive.
+
+## Your own structure
+
+A **schema** defines the types of evidence and objects and their attributes. Edit
+it in the program, or as text. One for an investigation could start like this:
+
+```
+evidence type Photo { Text! camera, Date taken }
+evidence type Statement { Text! witness, Date taken }
+
+type Person { Text name }
+type Vehicle { Text plate, Text~ colour, Number~ seats, Person owner }
+type Sighting { Date date, Text place, Person person, Vehicle vehicle }
+```
+
+Values are `Text`, a whole `Number`, a `Date` or a reference to an object of a
+type. `!` marks what has to be entered, and `~` what doesn't identify: two cars
+aren't the same because both are red. References only identify if marked with
+`=`, like `Person= groom` of a marriage.
+
+The folder [`schemas`](schemas) has two for genealogy: `genealogy.schema` with
+the few types most evidence needs, and `gramps.schema` with more detail, after
+the data model of [Gramps](https://gramps-project.org).
+
+## Roadmap
+
+- More kinds of evidence than images, e.g. PDFs
+- More types of values
+  - Partial values, e.g. text patterns (regular expressions) and time spans,
+    with overlaps and matches found automatically
+- Read-only mode: guests can look at everything without accidentally changing it
+- Plugin system
+  - Import from and export to other tools
+- Localisation
+- Splitting Ahnung into applications that can be used separately
+  - Document database
+    - More ways to organise documents, e.g. several pages in a book and several
+      books in a collection
+  - Palaeography
+    - Image correction
+    - Glyph labelling
+    - Stroke labelling
+  - Transcription
+    - Preserving the layout
+  - Knowledge deduction
 
 ## Build
 
@@ -74,11 +161,12 @@ F1 opens the help, which explains everything in detail.
 | Package            | Content                                              |
 | ------------------ | ---------------------------------------------------- |
 | `ahnung`           | Main window, search, manual decisions, help          |
-| `ahnung.evidence`  | Evidence, the objects it states and their dialogs    |
+| `ahnung.evidence`  | Evidence, the objects it states and their windows    |
 | `ahnung.schema`    | Types, their text format and editor                  |
 | `ahnung.graph`     | Merging objects into the graph, showing it           |
 | `ahnung.ink`       | Image viewer, ink detection and editor               |
-| `ahnung.db`        | Database, and the dialog to choose one               |
+| `ahnung.report`    | Exporting everything to a folder with a web page     |
+| `ahnung.db`        | Database, and the window to open or create one       |
 | `ahnung.matricula` | Downloading scans from Matricula Online              |
 
 ## Origin
@@ -92,7 +180,7 @@ instructions.
 The sketches are kept in the folder
 [`archive` of version 0.9](https://github.com/goessl/Ahnung/tree/v0.9/archive).
 
-## License
+## Licence
 
-[MIT](LICENSE). The libraries have their own licenses, see
+[MIT](LICENSE). The libraries have their own licences, see
 [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

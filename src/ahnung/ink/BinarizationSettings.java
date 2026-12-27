@@ -5,7 +5,7 @@ import java.util.Objects;
 
 
 /**
- * Choices kept from one binarization to the next (e.g. word by word).
+ * Choices kept from one binarisation to the next (e.g. word by word).
  * The cutoff isn't kept: every region starts at its own Otsu cutoff, as
  * adapting to the region is the point (with two cutoffs, the weak one keeps
  * its distance from the strong one).
@@ -44,7 +44,7 @@ public final class BinarizationSettings {
     private int window = 51;
     private double sensitivity = 0.2;
     private Channel channel = Channel.LUMINANCE;
-    /** If thresholding the distance to the ink colors instead of the channel. */
+    /** If thresholding the distance to the ink colours instead of the channel. */
     private boolean useInkColors = false;
     /** Kept while the channel is used, for switching back; {@code null} until picked. */
     private InkColors inkColors = null;
@@ -98,7 +98,7 @@ public final class BinarizationSettings {
                 : Math.max(MIN_SENSITIVITY, Math.min(MAX_SENSITIVITY, sensitivity));
     }
 
-    /** @return If the ink colors are thresholded instead of the channel (if there are any). */
+    /** @return If the ink colours are thresholded instead of the channel (if there are any). */
     public boolean isUseInkColors() {
         return useInkColors;
     }
@@ -107,7 +107,7 @@ public final class BinarizationSettings {
         this.useInkColors = useInkColors;
     }
 
-    /** @return The picked colors, {@code null} if none yet. */
+    /** @return The picked colours, {@code null} if none yet. */
     public InkColors getInkColors() {
         return inkColors;
     }
@@ -116,14 +116,9 @@ public final class BinarizationSettings {
         this.inkColors = inkColors;
     }
 
-    /** @return What is thresholded: the ink colors if used & picked, else the channel. */
+    /** @return What is thresholded: the ink colours if used & picked, else the channel. */
     public ValueSource getSource() {
         return useInkColors && inkColors != null ? inkColors : channel;
-    }
-
-    /** @return If ink is at the bright end of the source's values (never with ink colors). */
-    public boolean isSourceBrightForeground() {
-        return brightForeground && !(getSource() instanceof InkColors);
     }
 
     public Channel getChannel() {

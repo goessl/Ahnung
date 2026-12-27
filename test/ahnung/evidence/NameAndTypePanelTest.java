@@ -13,6 +13,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import javax.swing.JComboBox;
+import javax.swing.JTextField;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -111,6 +112,44 @@ public class NameAndTypePanelTest {
         final Field field = object.getClass().getDeclaredField(name);
         field.setAccessible(true);
         return field.get(object);
+    }
+
+    @Test
+    public void onlyTheNoteOfStoredEvidenceIsEdited() throws Exception {
+        final Schema schema = Schema.parse("type Letter { Text! sender }", "");
+        final Evidence incomplete = evidence("l.jpg", (byte)1).withType("Letter",
+                values("seen", LocalDate.of(2020, 5, 1))).withNote("torn");
+        final NameAndTypePanel panel = new NameAndTypePanel(schema, true);
+        panel.setLocked(true);
+        panel.set(incomplete);
+        assertEquals("isn't checked again", incomplete, panel.get());
+        assertFalse(panel.isDirty());
+        assertFalse(((JTextField)field(panel, "tfName")).isEditable());
+
+        ((NoteArea)field(panel, "taNote")).set("mended");
+        assertTrue(panel.isDirty());
+        assertEquals(incomplete.withNote("mended"), panel.get());
+        panel.setEditable(false);
+        assertEquals("viewing changes nothing", incomplete.withNote("mended"), panel.getShown());
+        panel.setEditable(true);
+
+        panel.setLocked(false); //as new evidence
+        assertTrue(((JTextField)field(panel, "tfName")).isEditable());
+        assertEquals(incomplete.withNote("mended"), panel.getShown());
+        try {
+            panel.get();
+            fail("sender is required");
+        } catch(final InvalidInputException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("sender"));
+        }
+    }
+
+    @Test
+    public void ofADialogKeepsTheNote() throws InvalidInputException {
+        final Evidence noted = evidence("a.jpg", (byte)1).withNote("torn");
+        final NameAndTypePanel panel = new NameAndTypePanel(Schema.EMPTY);
+        panel.set(noted);
+        assertEquals(noted, panel.get());
     }
 
     @Test

@@ -24,15 +24,17 @@ public final class Entity {
     private final List<List<StatedValue>> values;
     /** per attribute: the referenced entities, with the evidence stating so */
     private final List<Map<Entity, List<Evidence>>> references = new ArrayList<>();
+    private final List<Link> links;
 
 
 
     Entity(final String type, final List<String> attributes,
-           final List<Member> members, final List<List<StatedValue>> values) {
+           final List<Member> members, final List<List<StatedValue>> values, final List<Link> links) {
         this.type = type;
         this.attributes = Collections.unmodifiableList(attributes);
         this.members = Collections.unmodifiableList(members);
         this.values = values;
+        this.links = Collections.unmodifiableList(links);
         for(int i=0; i<attributes.size(); ++i) {
             references.add(new LinkedHashMap<>());
         }
@@ -85,9 +87,8 @@ public final class Entity {
 
     /**
      * @param attribute attribute index
-     * @return distinct String and LocalDate values, more than one means the
-     *         evidence conflicts (only after manual merges), empty if
-     *         unknown or a reference
+     * @return distinct String, Long and LocalDate values, more than one only after
+     *         manual merges, empty if unknown or a reference
      */
     public List<StatedValue> getValues(final int attribute) {
         return Collections.unmodifiableList(values.get(attribute));
@@ -139,8 +140,28 @@ public final class Entity {
         return Collections.unmodifiableList(references.get(attribute).get(target));
     }
 
+    /** @return why its objects are the same, connecting all of them */
+    public List<Link> getLinks() {
+        return links;
+    }
+
+    /** @return whether an object has a note; notes never conflict */
+    public boolean hasNote() {
+        for(final Member member : members) {
+            if(member.getInstance().getNote() != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return whether evidence states different things */
     public boolean hasConflict(final int attribute) {
-        return values.get(attribute).size()>1 || references.get(attribute).size()>1;
+        return hasConflictingValues(attribute) || references.get(attribute).size()>1;
+    }
+
+    boolean hasConflictingValues(final int attribute) {
+        return values.get(attribute).size() > 1;
     }
 
     public boolean hasConflict() {
@@ -173,8 +194,8 @@ public final class Entity {
     }
 
     /**
-     * @return the String and LocalDate values in attribute order, conflicts
-     *         joined by '|', maybe empty
+     * @return the values except references in attribute order, several of
+     *         one joined by '|', maybe empty
      */
     public String getLabel() {
         final StringJoiner joiner = new StringJoiner(" ");

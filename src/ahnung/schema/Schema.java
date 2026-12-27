@@ -1,5 +1,6 @@
 package ahnung.schema;
 
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -33,7 +34,7 @@ public final class Schema {
     /** What {@link #isTypeName} and {@link #isAttributeName} accept, for the user. */
     public static final String NAME_RULE =
             "Names consist of letters, digits and _, not starting with a digit,\n"
-            + "e.g. Occupation or birthPlace. Types can't be named Text, Date or type.";
+            + "e.g. Occupation or birthPlace. Types can't be named Text, Number, Date or type.";
 
 
 
@@ -91,7 +92,7 @@ public final class Schema {
                 text.append(line).append('\n');
             } else {
                 final StringJoiner attributes = new StringJoiner(",\n    ",
-                        SchemaParser.TYPE_KEYWORD + " " + type.getName() + " {\n    ", "\n}\n");
+                        type.heading() + " {\n    ", "\n}\n");
                 type.getAttributes().forEach(attribute -> attributes.add(attribute.toString()));
                 text.append(attributes);
             }
@@ -121,6 +122,24 @@ public final class Schema {
             text.append('\n');
         }
         return text.append(write(objectTypes)).toString();
+    }
+
+    /**
+     * @param typeName name of an object type
+     * @param color the colour of its boxes in the graph, null for an automatic one
+     * @return the schema with the colour
+     */
+    public Schema withColor(final String typeName, final Color color) {
+        final List<Type> types = new ArrayList<>();
+        for(final Type type : objectTypes) {
+            types.add(type.getName().equals(typeName)
+                    ? new Type(typeName, color, type.getAttributes()) : type);
+        }
+        try {
+            return parse(evidenceText, write(types));
+        } catch(final SchemaException ex) {
+            throw new IllegalStateException("The colour broke the schema", ex);
+        }
     }
 
     /** @return whether it has no types */

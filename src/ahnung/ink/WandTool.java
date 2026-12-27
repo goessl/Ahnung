@@ -1,242 +1,110 @@
 package ahnung.ink;
 
 import java.awt.Color;
-import java.awt.Cursor;
+import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
-import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import javax.swing.SwingUtilities;
+import javax.swing.BoundedRangeModel;
 
 
 
 /**
- * Drag tool growing the ink by the image (magic wand), e.g. for faint
- * strokes the binarization missed: press on one, and the pixels connected
- * to it that are at most a tolerance lighter (anything darker too) are
- * shown; dragging right raises the tolerance, left lowers it; releasing adds
- * them to the ink. With the right button the pixels of the pressed shade
- * (&plusmn; tolerance) are erased from the ink instead, e.g. bleed-through.
- * Escape cancels.
- *
- * <p>Only the visible part of the image is grown into: zoom to where you
- * work, a too large tolerance can't flood the page. The values are those
- * binarized (channel or ink colors), the tolerance is kept for the next
- * time.</p>
+ * Selects pixels of a similar shade (magic wand), e.g. a faint stroke the
+ * detection missed: the pixels connected to the clicked one whose values
+ * differ from its by at most the tolerance. They are shown while the button
+ * is down; dragging right raises the tolerance, left lowers it.
  */
-public class WandTool {
+public class WandTool extends SelectionTool {
 
     public static final int DEFAULT_TOLERANCE = 12;
+    public static final int MAX_TOLERANCE = 255;
     /** Screen pixels to drag per tolerance step. */
     public static final int PIXELS_PER_STEP = 2;
 
-    private static final Color ADD_COLOR = new Color(0, 190, 255, 200);
-    private static final Color ERASE_COLOR = new Color(255, 140, 0, 220);
+    private static final Color COLOR = new Color(0, 190, 255, 200);
 
-    private final LayeredImagePanel viewer;
-    private final BitmapRecorder recorder;
-    private final Bitmap bitmap;
-    private final Layer bitmapLayer;
     private final Supplier<byte[]> values;
-    private final BooleanSupplier brightInk;
+    private final BoundedRangeModel tolerance;
     private final Consumer<String> status;
-    /** What would change, shown while dragging. */
-    private final Bitmap preview;
-    private final Layer previewLayer;
 
-    private boolean active = false;
-    private int tolerance = DEFAULT_TOLERANCE;
-
-    // While dragging (pressed != null)
-    private Point pressed;
-    private boolean adding;
-    private int startTolerance;
-    private int seedValue;
+    /** The clicked pixel, {@code null} if outside the image. */
     private Point seed;
-    private Rectangle clip;
-    private byte[] pixelValues;
-    private boolean flip;
-    private Flood area;
+    private int pressedX;
+    private int startTolerance;
+    /** The pixels found, {@code null} if none, and how they are shown. */
+    private Bitmap area;
+    private BufferedImage areaImage;
 
 
 
     /**
-     * @param recorder Of the ink: every use becomes one undoable edit.
-     * @param bitmapLayer Shows the ink: signalled after every change.
-     * @param values Value per pixel of the image (row by row), as binarized;
+     * @param values Value per pixel of the image (row by row), as binarised;
      *        asked at every press (should be cached).
-     * @param brightInk If ink is at the bright end of the values.
-     * @param status Gets the tolerance & size while dragging, the result after.
+     * @param tolerance In [0, {@link #MAX_TOLERANCE}], e.g. a slider's; changed by dragging.
+     * @param status Gets the tolerance & size while dragging.
      */
-    public WandTool(final LayeredImagePanel viewer, final BitmapRecorder recorder, final Layer bitmapLayer,
-            final Supplier<byte[]> values, final BooleanSupplier brightInk, final Consumer<String> status) {
-        this.viewer = Objects.requireNonNull(viewer);
-        this.recorder = Objects.requireNonNull(recorder);
-        bitmap = recorder.getBitmap();
-        this.bitmapLayer = Objects.requireNonNull(bitmapLayer);
+    public WandTool(final LayeredImagePanel viewer, final Selection selection, final Supplier<byte[]> values,
+            final BoundedRangeModel tolerance, final Consumer<String> status) {
+        super(viewer, selection);
         this.values = Objects.requireNonNull(values);
-        this.brightInk = Objects.requireNonNull(brightInk);
+        this.tolerance = Objects.requireNonNull(tolerance);
         this.status = Objects.requireNonNull(status);
-        preview = new Bitmap(bitmap.getWidth(), bitmap.getHeight());
-        previewLayer = new Layer("Wand", preview.createImage(ADD_COLOR)) {
-            @Override
-            protected boolean hasToggleButton() {
-                return false;
-            }
-        };
-
-        final MouseAdapter mouseHandler = new MouseAdapter() {
-            @Override
-            public void mousePressed(final MouseEvent e) {
-                if(active && pressed == null
-                        && (SwingUtilities.isLeftMouseButton(e) || SwingUtilities.isRightMouseButton(e))) {
-                    final Point pixel = viewer.viewToPixel(e.getPoint());
-                    if(pixel != null) {
-                        press(pixel, e.getPoint(), SwingUtilities.isLeftMouseButton(e));
-                    }
-                }
-            }
-
-            @Override
-            public void mouseDragged(final MouseEvent e) {
-                if(pressed != null) {
-                    setTolerance(startTolerance + (e.getX() - pressed.x) / PIXELS_PER_STEP);
-                }
-            }
-
-            @Override
-            public void mouseReleased(final MouseEvent e) {
-                if(pressed != null && (SwingUtilities.isLeftMouseButton(e) == adding)) {
-                    commit();
-                }
-            }
-        };
-        viewer.getView().addMouseListener(mouseHandler);
-        viewer.getView().addMouseMotionListener(mouseHandler);
-        viewer.getView().addKeyListener(new KeyAdapter() {
-            @Override
-            public void keyPressed(final KeyEvent e) {
-                if(e.getKeyCode() == KeyEvent.VK_ESCAPE && pressed != null) {
-                    cancel();
-                    status.accept("Cancelled");
-                    e.consume();
-                }
+        tolerance.addChangeListener(e -> {
+            if(isDragging()) {
+                grow();
             }
         });
     }
 
 
 
-    /** @param active If left & right drags grow (instead of left drags panning). */
-    public void setActive(final boolean active) {
-        if(this.active == active) {
-            return;
-        }
-        this.active = active;
-        if(!active) {
-            cancel();
-        }
-        viewer.setLeftDragPans(!active);
-        viewer.getView().setCursor(active ? Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR) : null);
-    }
-
-    /** @return If a drag is in progress. */
-    public boolean isBusy() {
-        return pressed != null;
-    }
-
-    /**
-     * Starts growing from a pixel; programmatic like a mouse press.
-     *
-     * @param pixel In the image.
-     * @param viewPoint Where the mouse was pressed: dragging from there changes the tolerance.
-     * @param add If ink is added, else erased.
-     */
-    public void press(final Point pixel, final Point viewPoint, final boolean add) {
-        clip = viewer.getVisiblePixels();
-        if(clip == null || !clip.contains(pixel) || recorder.isRecording()) {
-            return;
-        }
-        pixelValues = values.get();
-        flip = brightInk.getAsBoolean();
-        pressed = new Point(viewPoint);
-        adding = add;
-        startTolerance = tolerance;
-        seed = new Point(pixel);
-        seedValue = value(pixel.x, pixel.y);
-        previewLayer.setImage(preview.createImage(add ? ADD_COLOR : ERASE_COLOR));
-        if(!viewer.getLayers().contains(previewLayer)) {
-            viewer.addOverlay(previewLayer);
-        }
-        area = null;
+    @Override
+    protected void start(final MouseEvent e) {
+        seed = viewer.viewToPixel(e.getPoint());
+        pressedX = e.getX();
+        startTolerance = tolerance.getValue();
         grow();
     }
 
-    /** @return The pixel's value, ink at the low end. */
-    private int value(final int x, final int y) {
-        final int v = pixelValues[y * bitmap.getWidth() + x] & 0xFF;
-        return flip ? 255 - v : v;
-    }
-
-    /** While dragging: grows again with another tolerance. */
-    private void setTolerance(final int tolerance) {
-        final int t = Math.max(0, Math.min(255, tolerance));
-        if(t != this.tolerance) {
-            this.tolerance = t;
-            grow();
-        }
+    @Override
+    protected void drag(final MouseEvent e) {
+        tolerance.setValue(startTolerance + (e.getX() - pressedX) / PIXELS_PER_STEP);
     }
 
     private void grow() {
-        if(area != null) {
-            area.paint(preview, false);
-        }
-        final int lighter = seedValue + tolerance;
-        final int darker = seedValue - tolerance;
-        area = adding
-                ? Flood.of(seed.x, seed.y, clip, true, false, (x, y) -> value(x, y) <= lighter)
-                : Flood.of(seed.x, seed.y, clip, true, false, (x, y) -> {
-                    final int v = value(x, y);
-                    return v >= darker && v <= lighter;
-                });
-        area.paint(preview, true);
-        previewLayer.contentChanged();
-        status.accept(String.format(Locale.ROOT, "Tolerance %d: %,d px%s · Esc cancels", tolerance, area.getSize(),
-                area.touchesEdge() ? " to the view's edge" : ""));
-    }
-
-    /** Ends the drag: adds or erases the grown pixels, as one undoable edit. */
-    public void commit() {
-        if(pressed == null) {
+        area = null;
+        if(seed == null) {
             return;
         }
-        final Flood grown = area;
-        final boolean add = adding;
-        cancel();
-        final long before = bitmap.count();
-        recorder.begin();
-        grown.paint(bitmap, add);
-        recorder.end(add ? "Wand" : "Wand erase");
-        bitmapLayer.contentChanged();
-        status.accept(String.format(Locale.ROOT, "%s %,d px (tolerance %d)", add ? "Added" : "Erased",
-                Math.abs(bitmap.count() - before), tolerance));
+        final int width = viewer.getImage().getWidth();
+        final int height = viewer.getImage().getHeight();
+        final byte[] v = values.get();
+        final int value = v[seed.y * width + seed.x] & 0xFF;
+        final int t = tolerance.getValue();
+        final Flood flood = Flood.of(seed.x, seed.y, new Rectangle(width, height),
+                (x, y) -> Math.abs((v[y * width + x] & 0xFF) - value) <= t);
+        area = new Bitmap(width, height);
+        flood.paint(area, true);
+        areaImage = area.createImage(COLOR);
+        status.accept(String.format(Locale.ROOT, "Tolerance %d: %,d px · drag → for more, ← for less · Esc cancels",
+                t, flood.getSize()));
     }
 
-    /** Ends the drag without changing the ink. */
-    private void cancel() {
+    @Override
+    protected Bitmap finish() {
+        return area;
+    }
+
+    @Override
+    protected void paint(final Graphics2D g, final Rectangle region, final double zoom) {
         if(area != null) {
-            area.paint(preview, false);
-            area = null;
+            Layer.drawPart(g, areaImage, 0, 0, region, zoom);
         }
-        pressed = null;
-        pixelValues = null;
-        viewer.removeOverlay(previewLayer);
     }
 }

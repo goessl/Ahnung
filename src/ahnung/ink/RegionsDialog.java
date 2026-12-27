@@ -1,6 +1,7 @@
 package ahnung.ink;
 
 import ahnung.Help;
+import ahnung.Question;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -29,7 +30,6 @@ import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.KeyStroke;
@@ -193,12 +193,11 @@ public class RegionsDialog extends JDialog {
 
         final JPanel content = new JPanel(new BorderLayout(0, 4));
         content.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        content.add(north, BorderLayout.NORTH);
+        content.add(Help.corner(north, Help.Topic.INK), BorderLayout.NORTH);
         content.add(histogramPanel, BorderLayout.CENTER);
         content.add(south, BorderLayout.SOUTH);
         setContentPane(content);
         getRootPane().setDefaultButton(keepButton);
-        Help.install(getRootPane(), Help.Topic.INK);
         getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
                 .put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "removeVisited");
         getRootPane().getActionMap().put("removeVisited", new AbstractAction() {
@@ -403,7 +402,7 @@ public class RegionsDialog extends JDialog {
         return -1;
     }
 
-    /** Centers the viewer on a marked region (wrapping around), zoomed in enough to see it. */
+    /** Centres the viewer on a marked region (wrapping around), zoomed in enough to see it. */
     private void visit(final int index) {
         if(marked.length == 0) {
             return;
@@ -498,11 +497,9 @@ public class RegionsDialog extends JDialog {
         if(marked.length == 0 || !ensureCounted()) {
             return;
         }
-        final int answer = JOptionPane.showConfirmDialog(this,
-                String.format(Locale.ROOT, "%s all %,d marked %s of %s?", holes ? "Fill" : "Erase", marked.length,
-                        things(), describeLimit()),
-                holes ? "Fill holes" : "Remove regions", JOptionPane.OK_CANCEL_OPTION, JOptionPane.WARNING_MESSAGE);
-        if(answer != JOptionPane.OK_OPTION) {
+        final String action = holes ? "Fill" : "Erase";
+        if(!Question.confirm(this, holes ? "Fill holes" : "Remove regions", String.format(Locale.ROOT,
+                "%s all %,d marked %s of %s?", action, marked.length, things(), describeLimit()), action)) {
             return;
         }
         erase(marked);

@@ -1,6 +1,8 @@
 package ahnung.schema;
 
+import ahnung.Buttons;
 import ahnung.Help;
+import ahnung.Question;
 import ahnung.evidence.Evidence;
 import betterswing.editor.EditorComponent;
 import betterswing.editor.InvalidInputException;
@@ -16,13 +18,13 @@ import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.Rectangle;
-import java.awt.event.FocusAdapter;
-import java.awt.event.FocusEvent;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -37,8 +39,10 @@ import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
@@ -73,13 +77,32 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         String name;
         /** a {@link Primitive} or a {@link TypeDraft} */
         Object valueType;
-        boolean required;
+        boolean required, identifying;
 
-        AttributeDraft(final String original, final String name, final Object valueType, final boolean required) {
+        AttributeDraft(final String original, final String name, final Object valueType,
+                       final boolean required, final boolean identifying) {
             this.original = original;
             this.name = name;
             this.valueType = valueType;
             this.required = required;
+            this.identifying = identifying;
+        }
+
+        /** Not required, and identifying as usual: all but references do. */
+        AttributeDraft(final String original, final String name, final Object valueType) {
+            this(original, name, valueType, false, !(valueType instanceof TypeDraft));
+        }
+
+        boolean isReference() {
+            return valueType instanceof TypeDraft;
+        }
+
+        void setValueType(final Object valueType) {
+            final boolean before = isReference();
+            this.valueType = valueType;
+            if(isReference() != before) {
+                identifying = before;
+            }
         }
 
         /** @return as written in the schema */
@@ -93,6 +116,8 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         /** the name that objects or evidence have, null if new */
         final String original;
         String name;
+        /** of its boxes in the graph, null for the automatic one */
+        Color color = null;
         final List<AttributeDraft> attributes = new ArrayList<>();
 
         TypeDraft(final String original, final String name) {
@@ -141,7 +166,8 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         /** @return like {@link Attribute#describe}, e.g. "birth → Event" */
         private static String describe(final String attribute, final Object valueType) {
             return valueType==Primitive.TEXT ? attribute
-                   : valueType==Primitive.DATE ? attribute + " (date)"
+                   : valueType instanceof Primitive
+                     ? attribute + " (" + valueType.toString().toLowerCase(Locale.ROOT) + ")"
                    : attribute + " → " + valueType;
         }
 
@@ -190,10 +216,10 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         final Usage usage;
         final DefaultListModel<TypeDraft> types = new DefaultListModel<>();
         final JList<TypeDraft> lTypes = new JList<>(types);
-        final JButton btAdd = small("＋", "New type");
-        final JButton btRemove = small("－", "Remove the type");
-        final JButton btUp = small("˄", "Up");
-        final JButton btDown = small("˅", "Down");
+        final JButton btAdd = Buttons.small("＋", "New type");
+        final JButton btRemove = Buttons.small("－", "Remove the type");
+        final JButton btUp = Buttons.small("˄", "Up");
+        final JButton btDown = Buttons.small("˅", "Down");
         final JPanel pForm = new JPanel(new GridBagLayout());
         /** name fields of the shown form, to point at invalid names */
         final Map<Object, JTextField> nameFields = new LinkedHashMap<>();
@@ -213,25 +239,14 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                 public Component getListCellRendererComponent(final JList<?> list, final Object value,
                         final int index, final boolean selected, final boolean focused) {
                     final TypeDraft draft = (TypeDraft)value;
-                    //light colors only on the dark selection of a focused list
-                    final boolean inverse = selected && list.isFocusOwner();
                     super.getListCellRendererComponent(list, "<html>" + escape(draft.name)
-                            + " <font color=\"" + (inverse ? "#dddddd" : MUTED) + "\">" + usedBy(draft)
-                            + "</font></html>", index, selected, focused);
-                    if(selected && !inverse) {
-                        setForeground(list.getForeground());
+                            + (selected ? " " + usedBy(draft)
+                                    : " <font color=\"" + MUTED + "\">" + usedBy(draft) + "</font>")
+                            + "</html>", index, selected, focused);
+                    if(!evidenceTypes) {
+                        setIcon(new ColorIcon(14, 12, color(draft)));
                     }
                     return this;
-                }
-            });
-            lTypes.addFocusListener(new FocusAdapter() {
-                @Override
-                public void focusGained(final FocusEvent e) {
-                    lTypes.repaint();
-                }
-                @Override
-                public void focusLost(final FocusEvent e) {
-                    lTypes.repaint();
                 }
             });
             lTypes.addListSelectionListener(e -> {
@@ -243,14 +258,9 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             btRemove.addActionListener(e -> onRemoveType());
             btUp.addActionListener(e -> onMoveType(-1));
             btDown.addActionListener(e -> onMoveType(1));
-            final JPanel pButtons = new JPanel(new GridLayout(1, 0, 2, 0));
-            pButtons.add(btAdd);
-            pButtons.add(btRemove);
-            pButtons.add(btUp);
-            pButtons.add(btDown);
             final JPanel pTypes = new JPanel(new BorderLayout(0, 4));
             pTypes.add(new JScrollPane(lTypes), BorderLayout.CENTER);
-            pTypes.add(pButtons, BorderLayout.SOUTH);
+            pTypes.add(Buttons.row(Arrays.asList(btAdd, btRemove), Arrays.asList(btUp, btDown)), BorderLayout.SOUTH);
             pTypes.setPreferredSize(new Dimension(240, 0));
 
             final JScrollPane spForm = new JScrollPane(pForm);
@@ -308,10 +318,11 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                 }
                 for(final Type def : defs) {
                     final TypeDraft draft = draft(def.getName());
+                    draft.color = def.getColor();
                     for(final Attribute attribute : def.getAttributes()) {
                         draft.attributes.add(new AttributeDraft(attribute.getName(), attribute.getName(),
                                 attribute.isReference() ? draft(attribute.getValueType()) : attribute.getPrimitive(),
-                                attribute.isRequired()));
+                                attribute.isRequired(), attribute.isIdentifying()));
                     }
                 }
             } finally {
@@ -330,10 +341,11 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         String snapshot() {
             final StringBuilder text = new StringBuilder();
             for(final TypeDraft draft : drafts()) {
-                text.append(draft.original).append('>').append(draft.name).append('{');
+                text.append(draft.original).append('>').append(draft.name).append(draft.color).append('{');
                 for(final AttributeDraft attribute : draft.attributes) {
                     text.append(attribute.original).append('>').append(attribute.name).append(':')
-                        .append(attribute.valueTypeName()).append(attribute.required ? "!" : "").append(',');
+                        .append(attribute.valueTypeName()).append(attribute.required ? "!" : "")
+                        .append(attribute.identifying ? "=" : "~").append(',');
                 }
                 text.append('}');
             }
@@ -365,9 +377,10 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                                 + attribute.name + ".");
                     }
                     attributes.add(new Attribute(attribute.name, attribute.valueTypeName(),
-                            evidenceTypes && attribute.required));
+                            evidenceTypes && attribute.required,
+                            evidenceTypes || attribute.identifying));
                 }
-                result.add(new Type(draft.name, attributes));
+                result.add(new Type(draft.name, draft.color, attributes));
             }
             return result;
         }
@@ -474,10 +487,11 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             } finally {
                 adjusting = false;
             }
+            showForm(shown); //the automatic colour depends on the position
         }
 
         void onAddAttribute(final TypeDraft draft) {
-            final AttributeDraft attribute = new AttributeDraft(null, "", Primitive.TEXT, false);
+            final AttributeDraft attribute = new AttributeDraft(null, "", Primitive.TEXT);
             draft.attributes.add(attribute);
             showForm(draft);
             final JTextField tf = nameFields.get(attribute);
@@ -550,12 +564,21 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             pForm.add(tfType, c);
             c.gridwidth = 1;
             c.fill = GridBagConstraints.NONE;
+            if(!evidenceTypes) {
+                ++c.gridy;
+                c.gridx = 0;
+                final JLabel lColor = new JLabel("Colour");
+                lColor.setFont(lColor.getFont().deriveFont(Font.BOLD));
+                pForm.add(lColor, c);
+                c.gridx = 1;
+                pForm.add(colorButton(draft), c);
+            }
 
             //attributes
-            c.gridy = 1;
+            ++c.gridy;
             final String[] headers = evidenceTypes
-                    ? new String[]{"Attribute", "Value", "Required", "Used by"}
-                    : new String[]{"Attribute", "Value", "Used by"};
+                    ? new String[]{"Attribute", "Value", "Required", "", "Used by"}
+                    : new String[]{"Attribute", "Value", "Identifies", "", "Used by"};
             for(int i=0; i<headers.length; ++i) {
                 c.gridx = i;
                 final JLabel header = new JLabel(headers[i]);
@@ -575,30 +598,25 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
 
                 c.gridx = 1;
                 c.weightx = 0.4;
-                pForm.add(valueTypeCombo(attribute), c);
+                final JComboBox<Object> cbValueType = valueTypeCombo(attribute);
+                pForm.add(cbValueType, c);
                 c.weightx = 0;
                 c.fill = GridBagConstraints.NONE;
+                c.gridx = 2;
                 if(evidenceTypes) {
-                    c.gridx = 2;
                     final JCheckBox cbRequired = new JCheckBox("", attribute.required);
                     cbRequired.setToolTipText("Evidence of this type can't be stored without it");
                     cbRequired.setEnabled(editable);
                     cbRequired.addActionListener(e -> attribute.required = cbRequired.isSelected());
                     pForm.add(cbRequired, c);
+                } else {
+                    pForm.add(identifiesBox(attribute, cbValueType), c);
                 }
-                c.gridx = headers.length - 1;
-                final int used = draft.original!=null && attribute.original!=null
-                        ? usage.count(draft.original, attribute.original) : 0;
-                final JLabel lUsed = new JLabel(attribute.original==null || draft.original==null ? "new"
-                        : used + (attribute.original.equals(attribute.name) ? "" : ", was " + attribute.original));
-                lUsed.setToolTipText(attribute.original==null ? "Added now"
-                        : "In " + count(used) + ", renaming it renames it there too");
-                pForm.add(lUsed, c);
 
-                c.gridx = headers.length;
-                final JButton btAttributeUp = small("˄", "Up");
-                final JButton btAttributeDown = small("˅", "Down");
-                final JButton btAttributeRemove = small("－", "Remove the attribute " + attribute.name);
+                c.gridx = 3;
+                final JButton btAttributeUp = Buttons.small("˄", "Up");
+                final JButton btAttributeDown = Buttons.small("˅", "Down");
+                final JButton btAttributeRemove = Buttons.small("－", "Remove the attribute " + attribute.name);
                 btAttributeUp.addActionListener(e -> onMoveAttribute(draft, attribute, -1));
                 btAttributeDown.addActionListener(e -> onMoveAttribute(draft, attribute, 1));
                 btAttributeRemove.addActionListener(e -> onRemoveAttribute(draft, attribute));
@@ -608,12 +626,21 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                     pButtons.add(button);
                 }
                 pForm.add(pButtons, c);
+
+                c.gridx = 4; //last: nothing to edit
+                final int used = draft.original!=null && attribute.original!=null
+                        ? usage.count(draft.original, attribute.original) : 0;
+                final JLabel lUsed = new JLabel(attribute.original==null || draft.original==null ? "new"
+                        : used + (attribute.original.equals(attribute.name) ? "" : ", was " + attribute.original));
+                lUsed.setToolTipText(attribute.original==null ? "Added now"
+                        : "In " + count(used) + ", renaming it renames it there too");
+                pForm.add(lUsed, c);
             }
 
             ++c.gridy;
             c.gridx = 0;
             c.gridwidth = 2;
-            final JButton btAttribute = small("＋ Attribute",
+            final JButton btAttribute = Buttons.small("＋ Attribute",
                     "Add an attribute to " + draft.name);
             btAttribute.setEnabled(editable);
             btAttribute.addActionListener(e -> onAddAttribute(draft));
@@ -624,6 +651,54 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             pForm.add(Box.createGlue(), c);
             pForm.revalidate();
             pForm.repaint();
+        }
+
+        private JCheckBox identifiesBox(final AttributeDraft attribute, final JComboBox<Object> cbValueType) {
+            final JCheckBox box = new JCheckBox("", attribute.identifying);
+            box.setEnabled(editable);
+            final Runnable update = () -> {
+                attribute.setValueType(cbValueType.getSelectedItem());
+                box.setSelected(attribute.identifying);
+                box.setToolTipText(attribute.isReference()
+                        ? "<html>Objects referring to the same one may be the same."
+                        + "<br>Tick it for what no two share, e.g. the groom of a marriage, but not"
+                        + "<br>for a father: brothers and sisters would become one person.</html>"
+                        : "<html>Objects agreeing on it may be the same."
+                        + "<br>Untick it for what many share, e.g. a religion or gender:"
+                        + "<br>agreeing on that says nothing, but differing still keeps them apart.</html>");
+            };
+            box.addActionListener(e -> attribute.identifying = box.isSelected());
+            cbValueType.addActionListener(e -> update.run());
+            update.run();
+            return box;
+        }
+
+        /** @return the colour of the type's boxes in the graph */
+        private Color color(final TypeDraft draft) {
+            return draft.color!=null ? draft.color : TypeColors.automatic(types.indexOf(draft));
+        }
+
+        /** Colours all types by a scheme, in their order; the automatic colours stay automatic. */
+        void color(final ColorScheme scheme) {
+            for(int i=0; i<types.size(); ++i) {
+                types.get(i).color = scheme==TypeColors.AUTOMATIC ? null : scheme.get(i);
+            }
+            lTypes.repaint();
+            showForm(shown);
+        }
+
+        private JButton colorButton(final TypeDraft draft) {
+            final Color color = color(draft);
+            final JButton button = Buttons.small(draft.color!=null ? TypeColors.toText(color) : "Automatic",
+                    "The colour of its boxes in the graph");
+            button.setIcon(new ColorIcon(22, 14, color));
+            button.setEnabled(editable);
+            button.addActionListener(e -> TypeColors.choose(this, draft.name, color, chosen -> {
+                draft.color = chosen;
+                lTypes.repaint();
+                showForm(draft);
+            }));
+            return button;
         }
 
         JComboBox<Object> valueTypeCombo(final AttributeDraft attribute) {
@@ -647,10 +722,10 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                             index, selected, focused);
                 }
             });
-            combo.setToolTipText(evidenceTypes ? "Text or date"
-                    : "Text, date or a reference to an object of a type");
+            combo.setToolTipText(evidenceTypes ? "Text, whole number or date"
+                    : "Text, whole number, date or a reference to an object of a type");
             combo.setEnabled(editable);
-            combo.addActionListener(e -> attribute.valueType = combo.getSelectedItem());
+            combo.addActionListener(e -> attribute.setValueType(combo.getSelectedItem()));
             return combo;
         }
 
@@ -707,7 +782,7 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             addition.attributes.forEach((owner, newAttributes) -> {
                 final TypeDraft draft = owner instanceof TypeDraft ? (TypeDraft)owner : added.get(owner);
                 newAttributes.forEach((attribute, valueType) -> draft.attributes.add(new AttributeDraft(
-                        attribute, attribute, valueType instanceof String ? added.get(valueType) : valueType, false)));
+                        attribute, attribute, valueType instanceof String ? added.get(valueType) : valueType)));
             });
             lTypes.repaint();
             showForm(shown);
@@ -719,6 +794,7 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
     private final Schema initial;
     private final List<Evidence> evidence;
     private final JTabbedPane tabs = new JTabbedPane();
+    private final JButton btColors = new JButton("Colour presets");
     private final JButton btFromUsage = new JButton("Add what objects use");
     private final JButton btImport = new JButton("Import…");
     private final JButton btExport = new JButton("Export…");
@@ -743,10 +819,13 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                 + "<br>and the attributes objects have to their types</html>");
         btFromUsage.setEnabled(!objectUsage.getTypes().isEmpty());
         btFromUsage.addActionListener(e -> onFromUsage());
-        final JPanel pUsage = new JPanel(new FlowLayout(FlowLayout.TRAILING, 0, 0));
-        pUsage.add(btFromUsage);
+        btColors.setToolTipText("Colours all types at once in the graph, by a colour scheme");
+        btColors.addActionListener(e -> showColorPresets());
+        final JPanel pAll = new JPanel(new BorderLayout());
+        pAll.add(btColors, BorderLayout.WEST);
+        pAll.add(btFromUsage, BorderLayout.EAST);
 
-        objectTypesPanel = new TypesPanel(false, objectUsage, pUsage);
+        objectTypesPanel = new TypesPanel(false, objectUsage, pAll);
         evidenceTypesPanel = new TypesPanel(true, Usage.ofEvidence(evidence), null);
         tabs.addTab("Object types", null, objectTypesPanel, "What evidence states: persons, events, …");
         tabs.addTab("Evidence types", null, evidenceTypesPanel, "What evidence is: church records, …");
@@ -770,13 +849,6 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
     }
 
 
-
-    private static JButton small(final String text, final String toolTip) {
-        final JButton button = new JButton(text);
-        button.setToolTipText(toolTip);
-        button.setMargin(new Insets(1, 6, 1, 6));
-        return button;
-    }
 
     /** Calls back with the trimmed text on every change. */
     private static void onText(final JTextField textField, final Consumer<String> changed) {
@@ -808,21 +880,33 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         evidenceTypesPanel.load(schema.getEvidenceTypes());
     }
 
+    /** The colour schemes to choose from, below the button. */
+    private void showColorPresets() {
+        final JPopupMenu menu = new JPopupMenu();
+        for(final ColorScheme scheme : ColorScheme.values()) {
+            final JMenuItem item = new JMenuItem(scheme==TypeColors.AUTOMATIC ? scheme + " (automatic)"
+                    : scheme.toString(), ColorIcon.of(scheme));
+            item.addActionListener(e -> color(scheme));
+            menu.add(item);
+        }
+        menu.show(btColors, 0, btColors.getHeight());
+    }
+
+    /** Colours all object types by a scheme, as Colour presets does. */
+    void color(final ColorScheme scheme) {
+        objectTypesPanel.color(scheme);
+    }
+
     private void onImport() {
         final Schema schema = SchemaFiles.open(this);
         if(schema == null) {
             return;
         }
         final int count = objectTypesPanel.types.size() + evidenceTypesPanel.types.size();
-        if(count > 0) {
-            final Object[] options = {"Replace", "Cancel"};
-            if(JOptionPane.showOptionDialog(this, "Replace the " + (count==1 ? "type" : count + " types")
-                    + " here by those of the file?", "Import schema", JOptionPane.OK_CANCEL_OPTION,
-                    JOptionPane.QUESTION_MESSAGE, null, options, options[0]) != 0) {
-                return;
-            }
+        if(count==0 || Question.confirm(this, "Import schema", "Replace the "
+                + (count==1 ? "type" : count + " types") + " here by those of the file?", "Replace")) {
+            replace(schema);
         }
-        replace(schema);
     }
 
     private void onExport() {
@@ -886,6 +970,7 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
     @Override
     public void setEditable(final boolean editable) {
         this.editable = editable;
+        btColors.setVisible(editable);
         btFromUsage.setVisible(editable);
         btImport.setVisible(editable);
         objectTypesPanel.showForm(objectTypesPanel.shown);

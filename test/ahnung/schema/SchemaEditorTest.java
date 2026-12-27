@@ -68,6 +68,24 @@ public class SchemaEditorTest {
 
 
     @Test
+    public void presetColorsAllTypes() throws InvalidInputException {
+        final Schema schema = schema("type Letter { Text sender }",
+                "type Person { Text name } type Event #123456 { Date date }");
+        final SchemaEditor editor = new SchemaEditor(schema, Collections.<Evidence>emptyList());
+        editor.color(ColorScheme.MATPLOTLIB);
+        assertTrue(editor.isDirty());
+        Schema colored = editor.get().getSchema();
+        assertEquals(ColorScheme.MATPLOTLIB.get(0), colored.getObjectType("Person").getColor());
+        assertEquals("chosen ones too", ColorScheme.MATPLOTLIB.get(1), colored.getObjectType("Event").getColor());
+        assertEquals(schema.getEvidenceTypes(), colored.getEvidenceTypes());
+
+        editor.color(ColorScheme.PASTEL);
+        colored = editor.get().getSchema();
+        assertNull("automatic", colored.getObjectType("Person").getColor());
+        assertNull("automatic", colored.getObjectType("Event").getColor());
+    }
+
+    @Test
     public void usageCountsTypesAttributesAndValueTypes() {
         final Usage usage = Usage.ofObjects(example());
         assertEquals(Arrays.asList("Person", "Event", "Occupation"), usage.getTypes());
@@ -215,7 +233,7 @@ public class SchemaEditorTest {
         final TypeDraft person = editor.draft(false, "Person");
         person.attribute("forename").name = "religion";
         person.attribute("religion").name = "forename";
-        person.attributes.add(new AttributeDraft(null, "nickname", Primitive.TEXT, false));
+        person.attributes.add(new AttributeDraft(null, "nickname", Primitive.TEXT, false, true));
         editor.add(false, new TypeDraft(null, "Location"));
 
         final SchemaChange change = editor.get();
@@ -274,6 +292,49 @@ public class SchemaEditorTest {
                 change.getSchema().getObjectTypesText());
         assertTrue("nothing renamed", change.getObjectTypes().isEmpty());
         assertTrue(editor.fromUsage().isEmpty());
+    }
+
+    @Test
+    public void editorChangesColors() throws InvalidInputException {
+        final SchemaEditor editor = new SchemaEditor(
+                schema("", "type Person #F0B2F7 { Text forename }\ntype Event { }"), example());
+        editor.draft(false, "Event").name = "Happening";
+        assertEquals("kept by other changes", "type Person #F0B2F7 { Text forename }\ntype Happening { }\n",
+                editor.get().getSchema().getObjectTypesText());
+        editor.draft(false, "Event").name = "Event";
+        assertFalse(editor.isDirty());
+
+        editor.draft(false, "Person").color = null;
+        editor.draft(false, "Event").color = java.awt.Color.RED;
+        assertTrue(editor.isDirty());
+        final SchemaChange change = editor.get();
+        assertEquals("type Person { Text forename }\ntype Event #FF0000 { }\n",
+                change.getSchema().getObjectTypesText());
+        assertTrue(change.getObjectTypes().isEmpty());
+    }
+
+    @Test
+    public void editorChangesWhatIdentifies() throws InvalidInputException, SchemaException {
+        final Schema schema = Schema.parse("type Person { Text name, Text~ religion, Person father }");
+        final SchemaEditor editor = new SchemaEditor(schema, Collections.<Evidence>emptyList());
+        assertFalse(editor.isDirty());
+        assertEquals(schema, editor.get().getSchema());
+        final SchemaEditor.TypeDraft person = editor.draft(false, "Person");
+        person.attribute("name").identifying = false;
+        person.attribute("religion").identifying = true;
+        assertTrue(editor.isDirty());
+        assertEquals("type Person { Text~ name, Text religion, Person father }\n",
+                editor.get().getSchema().toText());
+        //references don't unless ticked, whatever it was before
+        person.attribute("religion").setValueType(person);
+        person.attribute("father").identifying = true;
+        assertEquals("type Person { Text~ name, Person religion, Person= father }\n",
+                editor.get().getSchema().toText());
+        person.attribute("father").setValueType(person);
+        assertTrue("another type of object", person.attribute("father").identifying);
+        person.attribute("religion").setValueType(Primitive.TEXT);
+        assertEquals("type Person { Text~ name, Text religion, Person= father }\n",
+                editor.get().getSchema().toText());
     }
 
     @Test

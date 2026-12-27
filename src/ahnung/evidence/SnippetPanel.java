@@ -1,5 +1,7 @@
 package ahnung.evidence;
 
+import ahnung.Buttons;
+import ahnung.Help;
 import ahnung.graph.GraphPreview;
 import ahnung.ink.Ink;
 import ahnung.ink.InkEditor;
@@ -32,6 +34,7 @@ import java.awt.event.KeyEvent;
 import java.text.ParseException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -69,7 +72,7 @@ import javax.swing.event.DocumentListener;
 /**
  * Builds the local knowledge of one evidence: objects with their values and
  * references to each other. The schema's object types suggest types and
- * attributes, but objects may have any. The ink stating a text or date can
+ * attributes, but objects may have any. The ink stating a value can
  * be marked on the image: ✒ opens the evidence panel's {@link InkEditor},
  * the evidence panel shows the ink.
  */
@@ -85,6 +88,9 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
          */
         void edit(String what, Ink ink, List<Ink> others, Consumer<Ink> done);
     }
+
+    /** attribute, value, ? and ✒, － */
+    private static final int FORM_COLUMNS = 4;
 
     private static final Object NONE = new Object() {
         @Override
@@ -105,7 +111,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
     /** What an attribute holds. */
     private enum Kind {
-        TEXT("Text"), DATE("Date"), OBJECT("Object");
+        TEXT("Text"), NUMBER("Number"), DATE("Date"), OBJECT("Object");
 
         private final String text;
 
@@ -114,13 +120,15 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         }
 
         static Kind of(final Object value) {
-            return value instanceof LocalDate ? DATE
+            return value instanceof Long ? NUMBER
+                   : value instanceof LocalDate ? DATE
                    : value instanceof Reference ? OBJECT
                    : TEXT;
         }
 
         static Kind of(final Attribute attribute) {
             return attribute.isReference() ? OBJECT
+                   : attribute.getPrimitive()==Primitive.NUMBER ? NUMBER
                    : attribute.getPrimitive()==Primitive.DATE ? DATE
                    : TEXT;
         }
@@ -144,6 +152,8 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         final Map<String, String> targets = new LinkedHashMap<>();
         /** the ink stating a value, kept while the value is being retyped */
         final Map<String, Ink> ink = new LinkedHashMap<>();
+        /** null if there is none */
+        String note = null;
 
         Draft(final int originalId, final int id, final String typeName) {
             this.originalId = originalId;
@@ -152,7 +162,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         }
 
         Instance toInstance() {
-            return new Instance(id, typeName, values, ink);
+            return new Instance(id, typeName, values, ink, note);
         }
 
         void put(final String attribute, final Object value) {
@@ -199,12 +209,12 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
     private final Map<String, JComponent> fields = new LinkedHashMap<>();
 
     private final JList<Draft> lObjects = new JList<>(drafts);
-    private final JButton btAdd = button("＋", "Add object");
-    private final JButton btUp = button("˄", "Up");
-    private final JButton btDown = button("˅", "Down");
-    private final JButton btRemove = button("－", "Remove object");
-    /** the buttons beside the objects, only when editable */
-    private final JPanel pControls = new JPanel(new BorderLayout());
+    private final JButton btAdd = Buttons.small("＋", "Add object");
+    private final JButton btUp = Buttons.small("˄", "Up");
+    private final JButton btDown = Buttons.small("˅", "Down");
+    private final JButton btRemove = Buttons.small("－", "Remove object");
+    /** the buttons below the objects, only when editable */
+    private final JComponent pControls = Buttons.row(Arrays.asList(btAdd, btRemove), Arrays.asList(btUp, btDown));
     private final JPanel pForm = new JPanel(new GridBagLayout());
     private final GraphPreview pPreview = new GraphPreview();
 
@@ -239,16 +249,14 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                 }
             }
         });
-        final JPanel pButtons = new JPanel(new GridLayout(0, 1));
-        pButtons.add(btAdd);
-        pButtons.add(btUp);
-        pButtons.add(btDown);
-        pButtons.add(btRemove);
-        pControls.add(pButtons, BorderLayout.NORTH);
-        final JPanel pObjects = new JPanel(new BorderLayout());
+        final JPanel pTitle = new JPanel(new BorderLayout());
+        pTitle.setBorder(BorderFactory.createEmptyBorder(3, 4, 0, 0));
+        pTitle.add(new JLabel("<html><b>Objects deduced from this evidence</b></html>"), BorderLayout.CENTER);
+        pTitle.add(Help.button(Help.Topic.DESCRIBING), BorderLayout.EAST);
+        final JPanel pObjects = new JPanel(new BorderLayout(0, 4));
+        pObjects.add(pTitle, BorderLayout.NORTH);
         pObjects.add(new JScrollPane(lObjects), BorderLayout.CENTER);
-        pObjects.add(pControls, BorderLayout.EAST);
-        pObjects.setBorder(BorderFactory.createTitledBorder("Objects deduced from this evidence"));
+        pObjects.add(pControls, BorderLayout.SOUTH);
         btAdd.addActionListener(e -> onAdd());
         btUp.addActionListener(e -> onMove(true));
         btDown.addActionListener(e -> onMove(false));
@@ -276,18 +284,6 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
     }
 
 
-
-    private static JButton button(final String text, final String toolTip) {
-        final JButton button = new JButton(text);
-        button.setToolTipText(toolTip);
-        return button;
-    }
-
-    private static JButton smallButton(final String text, final String toolTip) {
-        final JButton button = button(text, toolTip);
-        button.setMargin(new Insets(1, 4, 1, 4));
-        return button;
-    }
 
     private String describe(final Draft draft) {
         final StringJoiner incoming = new StringJoiner(", ");
@@ -590,6 +586,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         final JTextField tfName = new JTextField(18);
         final DefaultComboBoxModel<Object> types = new DefaultComboBoxModel<>();
         types.addElement(Kind.TEXT);
+        types.addElement(Kind.NUMBER);
         types.addElement(Kind.DATE);
         for(final String typeName : typeNames()) {
             types.addElement(typeName);
@@ -597,7 +594,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         types.addElement(OTHER_TYPE);
         final JComboBox<Object> cbKind = new JComboBox<>(types);
         cbKind.setMaximumRowCount(16);
-        cbKind.setToolTipText("Text, date or a reference to another object of this evidence, of a type");
+        cbKind.setToolTipText("Text, whole number, date or a reference to another object of this evidence, of a type");
         cbKind.setRenderer(new DefaultListCellRenderer() {
             @Override
             public Component getListCellRendererComponent(final JList<?> list, final Object value,
@@ -779,11 +776,11 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
             final JPanel pTitle = new JPanel(new BorderLayout(6, 0));
             pTitle.add(lTitle, BorderLayout.CENTER);
             if(editable) {
-                final JButton btType = smallButton("✎", "Change the type of this object");
+                final JButton btType = Buttons.small("✎", "Change the type of this object");
                 btType.addActionListener(e -> onChangeType(draft, btType));
                 pTitle.add(btType, BorderLayout.EAST);
             }
-            c.gridwidth = 4;
+            c.gridwidth = FORM_COLUMNS;
             pForm.add(pTitle, c);
             c.gridwidth = 1;
 
@@ -799,7 +796,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                     separated = true;
                     ++c.gridy;
                     c.gridx = 0;
-                    c.gridwidth = 4;
+                    c.gridwidth = FORM_COLUMNS;
                     c.fill = GridBagConstraints.HORIZONTAL;
                     pForm.add(new JSeparator(), c);
                     c.gridwidth = 1;
@@ -824,21 +821,21 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                     focus = fields.get(attribute);
                 }
                 if(editable && kind!=Kind.OBJECT) {
-                    c.gridx = 2;
-                    c.weightx = 0;
-                    c.fill = GridBagConstraints.NONE;
                     final JButton btInk = new JButton("✒");
                     btInk.setMargin(new Insets(1, 4, 1, 4));
                     btInk.setFocusable(false); //the focus stays where the value is typed
                     btInk.addActionListener(e -> onEditInk(draft, attribute));
                     inkButtons.put(attribute, btInk);
+                    c.gridx = 2;
+                    c.weightx = 0;
+                    c.fill = GridBagConstraints.NONE;
                     pForm.add(btInk, c);
                 }
                 if(defined==null && editable) {
                     c.gridx = 3;
                     c.weightx = 0;
                     c.fill = GridBagConstraints.NONE;
-                    final JButton btRemoveAttribute = smallButton("－", "Remove the attribute " + attribute);
+                    final JButton btRemoveAttribute = Buttons.small("－", "Remove the attribute " + attribute);
                     btRemoveAttribute.addActionListener(e -> onRemoveAttribute(draft, attribute));
                     pForm.add(btRemoveAttribute, c);
                 }
@@ -847,14 +844,24 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
             ++c.gridy;
             c.gridx = 0;
-            c.gridwidth = 4;
+            c.gridwidth = FORM_COLUMNS;
             c.weightx = 0;
             c.fill = GridBagConstraints.NONE;
             if(editable) {
-                final JButton btAttribute = smallButton("＋ Attribute…",
+                final JButton btAttribute = Buttons.small("＋ Attribute…",
                         "Add an attribute the type hasn't got");
                 btAttribute.addActionListener(e -> onAddAttribute(draft));
                 pForm.add(btAttribute, c);
+                ++c.gridy;
+            }
+            if(editable || draft.note!=null) {
+                c.gridwidth = 1;
+                pForm.add(new JLabel("Note"), c);
+                c.gridx = 1;
+                c.gridwidth = FORM_COLUMNS - 1;
+                c.weightx = 1;
+                c.fill = GridBagConstraints.HORIZONTAL;
+                pForm.add(noteArea(draft), c);
                 ++c.gridy;
             }
             c.weighty = 1;
@@ -866,6 +873,15 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         pForm.revalidate();
         pForm.repaint();
         inkChanged();
+    }
+
+    private NoteArea noteArea(final Draft draft) {
+        final NoteArea area = new NoteArea(3, 12);
+        area.set(draft.note);
+        area.setEditable(editable);
+        area.addDocumentListener(liveListener());
+        editors.add(strict -> draft.note = area.get());
+        return area;
     }
 
     private DocumentListener liveListener() {
@@ -893,6 +909,23 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         switch(kind) {
             case OBJECT:
                 return createReferenceEditor(draft, name, targetType);
+            case NUMBER: {
+                final NumberField nf = new NumberField((Long)value);
+                nf.setToolTipText("Whole number, empty if unknown");
+                nf.setEditable(editable);
+                nf.addFocusListener(inkFocus(draft, name));
+                nf.getDocument().addDocumentListener(liveListener());
+                editors.add(strict -> {
+                    try {
+                        draft.put(name, nf.get(name));
+                    } catch(final InvalidInputException ex) {
+                        if(strict) { //else incomplete
+                            throw ex;
+                        }
+                    }
+                });
+                return nf;
+            }
             case DATE: {
                 final NullableLocalDateField df = new NullableLocalDateField((LocalDate)value);
                 df.setToolTipText("dd.MM.yyyy, empty if unknown");
@@ -902,12 +935,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                 final NullableLocalDateFormatter quiet = new NullableLocalDateFormatter();
                 editors.add(strict -> {
                     if(strict) {
-                        try {
-                            draft.put(name, df.get());
-                        } catch(final InvalidInputException ex) {
-                            throw new InvalidInputException("Invalid date for "
-                                    + name + ", use dd.MM.yyyy", df, ex);
-                        }
+                        draft.put(name, DateFields.get(df, name));
                     } else {
                         try { //don't touch the field while typing
                             draft.put(name, quiet.stringToValue(df.getText()));
@@ -920,7 +948,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
             }
             case TEXT:
             default: {
-                final NullableTextField tf = new NullableTextField((String)value, 20);
+                final NullableTextField tf = new NullableTextField((String)value, 12); //as wide as there is space
                 tf.setEditable(editable);
                 tf.addFocusListener(inkFocus(draft, name));
                 tf.getDocument().addDocumentListener(liveListener());
@@ -950,7 +978,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                     ? Describer.summary(schema, target.toInstance()) : String.valueOf(value));
             tf.setEditable(false);
             tf.addFocusListener(inkFocus(draft, name));
-            final JButton btGo = smallButton("→", "Go to the referenced object");
+            final JButton btGo = Buttons.small("→", "Go to the referenced object");
             btGo.setEnabled(target != null);
             btGo.addActionListener(e -> select(target));
             final JPanel panel = new JPanel(new BorderLayout(4, 0));
@@ -991,7 +1019,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                         index, isSelected, cellHasFocus);
             }
         });
-        final JButton btNew = smallButton("＋", "New " + (targetType!=null ? targetType : "object")
+        final JButton btNew = Buttons.small("＋", "New " + (targetType!=null ? targetType : "object")
                 + " as " + name);
         btNew.addActionListener(e -> {
             if(targetType != null) {
@@ -1000,7 +1028,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                 chooseType(btNew, "New object", typeName -> createAndSelect(typeName, draft, name));
             }
         });
-        final JButton btGo = smallButton("→", "Go to the referenced object");
+        final JButton btGo = Buttons.small("→", "Go to the referenced object");
         btGo.setEnabled(selected != NONE);
         btGo.addActionListener(e -> {
             if(combo.getSelectedItem() instanceof Draft) {
@@ -1075,6 +1103,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                         instance.getType());
                 draft.values.putAll(instance.getValues());
                 draft.ink.putAll(instance.getInk());
+                draft.note = instance.getNote();
                 keepOthers(draft, draft.typeName);
                 drafts.add(draft);
                 nextId = Math.max(nextId, instance.getId() + 1);

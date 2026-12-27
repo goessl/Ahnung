@@ -18,23 +18,31 @@ import java.util.StringJoiner;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.ListCellRenderer;
+import javax.swing.UIManager;
+import javax.swing.border.Border;
 import static ahnung.evidence.Describer.escape;
+import static ahnung.evidence.Describer.noteHtml;
 
 
 
 /**
  * Evidence with a preview, its name, its type and what was deduced from it,
  * one line each, cut with "…" in a narrow list. Evidence contributing to the
- * entities selected in the graph is marked.
+ * entities selected in the graph is marked: on yellow, or in a yellow frame if
+ * it's selected in the list too.
  */
 public class EvidenceCellRenderer extends JPanel implements ListCellRenderer<Object> {
 
     private static final Color HIGHLIGHT = new Color(255, 236, 179);
     private static final Color MISSING = new Color(176, 0, 0);
+    private static final Icon NOTE = new NoteIcon(11);
+    private static final Border EMPTY = BorderFactory.createEmptyBorder(4, 4, 4, 4);
+    private static final Border FRAME = BorderFactory.createMatteBorder(4, 4, 4, 4, HIGHLIGHT);
 
     /** Evidence with every line, to measure the cells' height. */
     public static final Evidence PROTOTYPE = new Evidence("prototype", "prototype.jpg", Image.NONE,
@@ -49,16 +57,15 @@ public class EvidenceCellRenderer extends JPanel implements ListCellRenderer<Obj
     private final JLabel lName = new JLabel();
     private final JLabel lType = new JLabel();
     private final JLabel lObjects = new JLabel();
-    private final Font plain, italic;
+    private Font plain, italic;
 
 
 
     public EvidenceCellRenderer() {
         super(new BorderLayout(8, 0));
-        setBorder(BorderFactory.createEmptyBorder(3, 3, 3, 3));
-        lName.setFont(lName.getFont().deriveFont(Font.BOLD));
-        plain = lObjects.getFont();
-        italic = plain.deriveFont(Font.ITALIC);
+        setBorder(EMPTY);
+        lName.setHorizontalTextPosition(JLabel.LEADING);
+        updateFonts();
         final JPanel pText = new JPanel();
         pText.setOpaque(false);
         pText.setLayout(new BoxLayout(pText, BoxLayout.Y_AXIS));
@@ -72,6 +79,21 @@ public class EvidenceCellRenderer extends JPanel implements ListCellRenderer<Obj
     }
 
 
+
+    private void updateFonts() {
+        plain = UIManager.getFont("Label.font");
+        italic = plain.deriveFont(Font.ITALIC);
+        lName.setFont(plain.deriveFont(Font.BOLD));
+    }
+
+    /** The look and feel changed: its fonts are used. */
+    @Override
+    public void updateUI() {
+        super.updateUI();
+        if(lName != null) { //else called by the constructor of JPanel
+            updateFonts();
+        }
+    }
 
     /**
      * @param evidenceIds ids of the evidence to mark
@@ -90,18 +112,18 @@ public class EvidenceCellRenderer extends JPanel implements ListCellRenderer<Obj
             final Object value, final int index,
             final boolean isSelected, final boolean cellHasFocus) {
         final Color foreground = isSelected ? list.getSelectionForeground() : list.getForeground();
-        setBackground(isSelected ? list.getSelectionBackground() : list.getBackground());
-        setOpaque(true);
+        final boolean marked = value instanceof Evidence && highlighted.contains(((Evidence)value).getId());
+        setBackground(isSelected ? list.getSelectionBackground() : HIGHLIGHT);
+        setOpaque(isSelected || marked); //else the list's background
+        setBorder(isSelected && marked ? FRAME : EMPTY);
         if(!(value instanceof Evidence)) {
             return this;
         }
         final Evidence evidence = (Evidence)value;
-        if(!isSelected && highlighted.contains(evidence.getId())) {
-            setBackground(HIGHLIGHT);
-        }
 
         lName.setText(evidence.toString());
         lName.setForeground(foreground);
+        lName.setIcon(evidence.getNote()==null ? null : NOTE);
 
         final String type = evidence.getType();
         final String values = Describer.values(evidence);
@@ -118,13 +140,17 @@ public class EvidenceCellRenderer extends JPanel implements ListCellRenderer<Obj
                 final StringJoiner names = new StringJoiner(", ");
                 missing.forEach(attribute -> names.add(attribute.getName()));
                 lType.setText("⚠ " + type + " without " + names);
-                lType.setForeground(MISSING);
+                lType.setForeground(isSelected ? foreground : MISSING);
             }
             toolTip.append("<br>").append(type!=null ? escape(type) : "No type");
             for(final Map.Entry<String, Object> entry : evidence.getValues().entrySet()) {
                 toolTip.append("<br>&nbsp;&nbsp;").append(escape(entry.getKey())).append(": ")
                        .append(escape(Describer.formatValue(entry.getValue())));
             }
+        }
+
+        if(evidence.getNote() != null) {
+            toolTip.append("<br><i>").append(noteHtml(evidence.getNote())).append("</i>");
         }
 
         final Snippet snippet = evidence.getSnippet();

@@ -3,6 +3,7 @@ package ahnung.ink;
 import ahnung.Help;
 import ahnung.ModalFrame;
 import ahnung.Question;
+import ahnung.transcription.Transcription;
 import java.awt.BorderLayout;
 import java.awt.Cursor;
 import java.awt.Dimension;
@@ -101,6 +102,7 @@ public class InkEditor extends ModalFrame {
     private final JSlider diameterSlider = new JSlider(0, 100);
 
     private boolean confirmed = false;
+    private final JButton transcribe = new JButton("Transcribe selection…");
 
 
 
@@ -236,6 +238,9 @@ public class InkEditor extends ModalFrame {
         cancelButton.setToolTipText("Discard the changes");
         cancelButton.addActionListener(e -> cancel());
         final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        transcribe.setVisible(false);
+        transcribe.setToolTipText("Select handwriting first, then preview and send it to OpenAI");
+        buttons.add(transcribe);
         buttons.add(okButton);
         buttons.add(cancelButton);
         final JPanel south = new JPanel(new BorderLayout());
@@ -280,6 +285,25 @@ public class InkEditor extends ModalFrame {
         setSize(Math.min(screen.width, Math.max(ribbonWidth, (int)(screen.width * 90L / 100))),
                 (int)(screen.height * 90L / 100));
         setLocationRelativeTo(owner);
+    }
+
+    /** Optional for text attributes. The explicit apply action also accepts ink edits. */
+    public void setTranscriptionTarget(final Consumer<String> target) {
+        if(target == null) {
+            return;
+        }
+        transcribe.setVisible(true);
+        transcribe.addActionListener(e -> {
+            if(!isIdle() || selection.isEmpty()) {
+                return;
+            }
+            final Bitmap area = selection.getLimit();
+            final String result = Transcription.show(this, image, area.bounds(), area, "Replace text and accept ink");
+            if(result != null) {
+                target.accept(result);
+                confirm();
+            }
+        });
     }
 
     /** Sets the ink's pixels within the image. */
@@ -515,6 +539,7 @@ public class InkEditor extends ModalFrame {
 
     /** Shows what can be done now. */
     private void selectionChanged() {
+        transcribe.setEnabled(!selection.isEmpty());
         fillButton.setEnabled(!selection.isEmpty());
         eraseButton.setEnabled(!selection.isEmpty());
         status.setText(selection.isEmpty() ? " Nothing selected: the tools work everywhere"

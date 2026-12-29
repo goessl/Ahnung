@@ -14,6 +14,7 @@ import ahnung.graph.GraphPanel;
 import ahnung.graph.InstanceKey;
 import ahnung.graph.Member;
 import ahnung.matricula.MatriculaOnline;
+import ahnung.transcription.ApiSettings;
 import ahnung.report.ReportDialog;
 import ahnung.schema.Schema;
 import ahnung.schema.SchemaChange;
@@ -150,6 +151,10 @@ public class AhnungFrame extends JFrame {
         setIconImages(AppIcon.images());
         initSearch();
         initLook();
+        final JMenuItem settings = new JMenuItem("Settings…");
+        setKeys(settings, 'S', null);
+        settings.addActionListener(e -> ApiSettings.show(this));
+        mFile.insert(settings, mFile.getPopupMenu().getComponentIndex(sExit));
 
         cbEvidenceFilter.setRenderer(new DefaultListCellRenderer() {
             @Override

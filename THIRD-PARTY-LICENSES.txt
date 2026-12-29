@@ -4,6 +4,7 @@ which have their own licences.
 In the program:
   BetterSwing             MIT License, https://github.com/goessl/BetterSwing
   HSQLDB 2.7.4            BSD-style licences, below
+  Gson 2.13.2             Apache License 2.0, https://github.com/google/gson
   Apache Commons IO 2.22  Apache License 2.0, below
 
 Only to build and test, in lib:

@@ -4,6 +4,7 @@ import ahnung.AppIcon;
 import ahnung.Help;
 import ahnung.HintChooser;
 import ahnung.NewFolderChooser;
+import ahnung.transcription.ApiSettings;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Cursor;
@@ -129,6 +130,9 @@ public final class DatabaseDialog extends JDialog {
         final JPanel pButtons = new JPanel(new GridLayout(0, 1, 0, 8));
         pButtons.add(btOpen);
         pButtons.add(btCreate);
+        final JButton settings = new JButton("Settings…");
+        settings.addActionListener(e -> ApiSettings.show(this));
+        pButtons.add(settings);
 
         final JPanel pMain = new JPanel(new BorderLayout(0, 12));
         pMain.setBorder(BorderFactory.createEmptyBorder(14, 16, 16, 16));

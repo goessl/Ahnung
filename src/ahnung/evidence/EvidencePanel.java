@@ -9,6 +9,7 @@ import ahnung.ink.InkEditor;
 import ahnung.ink.InkLayer;
 import ahnung.ink.LayeredImagePanel;
 import ahnung.schema.Schema;
+import ahnung.transcription.Transcription;
 import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
 import betterswing.editor.InvalidInputException;
@@ -73,6 +74,7 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
     private final JLabel lNoImage = new JLabel("Not a readable image", JLabel.CENTER);
     private final JPanel pImageHolder = new JPanel(new BorderLayout());
     private final SnippetPanel pSnippet;
+    private final JButton transcribe = new JButton("Transcribe handwriting…");
 
 
 
@@ -115,6 +117,8 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
         Help.install(this, Help.Topic.DESCRIBING);
 
         //the objects' form fits, the image gets most of the rest
+        transcribe.setToolTipText("Preview the visible area and transcribe it with OpenAI into the evidence note");
+        transcribe.addActionListener(e -> transcribeVisible());
         pImageHolder.add(pImage, BorderLayout.CENTER);
         pImageHolder.setPreferredSize(new Dimension(320, 0));
         pSnippet.setPreferredSize(new Dimension(540, 0));
@@ -200,8 +204,24 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
         showInk();
         pImageHolder.removeAll();
         pImageHolder.add(decoded!=null ? pImage : lNoImage, BorderLayout.CENTER);
+        if(decoded != null) {
+            pImageHolder.add(transcribe, BorderLayout.SOUTH);
+        }
         pImageHolder.revalidate();
         pImageHolder.repaint();
+    }
+
+    private void transcribeVisible() {
+        final Rectangle visible = pImage.getVisiblePixels();
+        if(visible == null) {
+            JOptionPane.showMessageDialog(this, "Move the handwriting into view first.");
+            return;
+        }
+        final String text = Transcription.show(this, pImage.getImage(), visible, null, "Append to note");
+        if(text != null) {
+            pInfoSide.setShown(true);
+            pInfo.appendTranscription(text);
+        }
     }
 
     /** Shows the marked ink, the selected value's in its own colour and in view. */
@@ -219,13 +239,15 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
     }
 
     /** Edits a value's ink in an {@link InkEditor}, starting where the image is shown here. */
-    private void editInk(final String what, final Ink ink, final List<Ink> others, final Consumer<Ink> done) {
+    private void editInk(final String what, final Ink ink, final List<Ink> others,
+            final Consumer<String> text, final Consumer<Ink> done) {
         final BufferedImage image = pImage.getImage();
         if(image == null) {
             return;
         }
         final InkEditor editor = new InkEditor(SwingUtilities.getWindowAncestor(this), image, BINARIZATION,
                 what, ink, others, pImage.getVisiblePixels());
+        editor.setTranscriptionTarget(text);
         editor.showModal();
         if(editor.isConfirmed()) {
             done.accept(editor.getInk());
@@ -254,6 +276,7 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
         btCorrect.setVisible(editable && !adding);
         pInfo.setEditable(editable);
         pSnippet.setEditable(editable);
+        transcribe.setVisible(editable);
     }
 
     @Override

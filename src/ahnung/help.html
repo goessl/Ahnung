@@ -11,7 +11,7 @@ of what is known.</p>
 and <b>attributes</b>, e.g. the address of a Matricula Online page or the
 forename of a person. The <b>schema</b> defines the types and their
 attributes.</p>
-<p>Everything is stored in one database. At startup Ahnung asks which one:</p>
+<p>Your evidence and schema are stored in one database. At startup Ahnung asks which one:</p>
 <ul>
   <li><b>Create new…</b>: enter a name and choose where to store it. Ahnung
   creates a folder of this name there, with the files of the database in it.</li>
@@ -25,6 +25,10 @@ computer, close Ahnung and copy the whole folder. <b>File › New database…</b
 saving.</p>
 <p><b>File › Look and feel</b> changes how all windows look, at once. This
 choice isn't part of the database: it's kept for you on this computer.</p>
+<p><b>Settings…</b> at startup or under <b>File</b> configures optional handwriting
+recognition. Choose OpenAI, enter your API key and click Save. Java preferences
+store the key unencrypted in your user profile. Clear and Save removes it.
+Other providers are placeholders. Manual tools work without a key.</p>
 <p>To start: import the types of a <a href="#schema">schema</a>,
 <a href="#evidence">add evidence</a>, <a href="#describing">describe</a> what
 it states, and look at the <a href="#graph">graph</a>. F1 or the button ? opens
@@ -118,8 +122,19 @@ opens like you closed the last.</p>
 button too). Ctrl+Plus and Ctrl+Minus zoom as well, Ctrl+0 fits it, Ctrl+1
 shows it at actual size.</p>
 
+<p><b>Transcribe handwriting…</b> below the image previews the visible area.
+<b>Send to OpenAI</b> sends that image for paid recognition. Only send content
+you may share. Check the result and correct it before <b>Append to note</b>.
+OK saves the evidence. Cancel discards the result but cannot undo a request.</p>
+
 <a name="ink"></a>
 <h3>Marking the ink of a value</h3>
+<p>For a text field, select a region with Rectangle or Lasso and click
+<b>Transcribe selection…</b>. Preview the selected pixels, then click
+<b>Send to OpenAI</b> if you agree to share them and incur API charges.
+Review the result. <b>Replace text and accept ink</b> replaces the field value,
+joins lines with spaces and accepts any ink edits. To mark ink as well, use
+Detect ink before transcribing.</p>
 <p>The ink stating a value can be marked on the image, e.g. the handwritten
 forename: it shows where the value comes from, pixel by pixel.</p>
 <ol>

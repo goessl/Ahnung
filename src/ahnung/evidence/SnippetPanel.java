@@ -84,9 +84,10 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
          * @param what whose ink it is, e.g. "birth of #1 Person"
          * @param ink its ink so far, null if none
          * @param others the other values' ink
+         * @param text updates a text field with a reviewed transcription, null for numbers and dates
          * @param done gets the ink marked (null if none), unless cancelled
          */
-        void edit(String what, Ink ink, List<Ink> others, Consumer<Ink> done);
+        void edit(String what, Ink ink, List<Ink> others, Consumer<String> text, Consumer<Ink> done);
     }
 
     /** attribute, value, ? and ✒, － */
@@ -1149,7 +1150,10 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         selectInk(draft, attribute);
         final List<Ink> others = getAllInk();
         others.remove(draft.ink.get(attribute));
-        inkEditing.edit(attribute + " of #" + draft.id + " " + draft.typeName, draft.ink.get(attribute), others,
+        final JComponent field = fields.get(attribute);
+        final Consumer<String> text = field instanceof NullableTextField
+                ? value -> ((NullableTextField)field).set(value.replaceAll("\\R+", " ")) : null;
+        inkEditing.edit(attribute + " of #" + draft.id + " " + draft.typeName, draft.ink.get(attribute), others, text,
                 ink -> {
                     if(ink != null) {
                         draft.ink.put(attribute, ink);
@@ -1159,7 +1163,6 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                     inkChanged();
                 });
         //back in this window, the value's field has the focus and its ink stays selected
-        final JComponent field = fields.get(attribute);
         if(field!=null && draft==shown) {
             field.requestFocusInWindow();
         }

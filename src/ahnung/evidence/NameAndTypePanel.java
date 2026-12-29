@@ -559,6 +559,12 @@ public class NameAndTypePanel extends JPanel implements EditorComponent<Evidence
                 .withNote(embedded ? taNote.get() : initial.getNote());
     }
 
+    void appendTranscription(final String text) {
+        final String previous = taNote.get();
+        taNote.set(previous == null ? text : previous + "\n\n" + text);
+        taNote.requestFocusInWindow();
+    }
+
     /** @return the evidence as shown, not checked: invalid values count as missing */
     Evidence getShown() {
         return locked ? initial.withNote(taNote.get()) : entered(read());

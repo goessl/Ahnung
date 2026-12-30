@@ -1,14 +1,23 @@
 package ahnung.evidence;
 
+import ahnung.db.AhnungDatabase;
+import ahnung.db.DatabaseFiles;
 import betterswing.blobs.ImmutableBlob;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
@@ -89,5 +98,37 @@ public class ImageFilesTest {
         stored[0] = file("png", Color.BLUE);
         assertEquals(Color.BLUE, preview(cache, Image.stored(store, 1)));
         assertNotNull(before); //not collected until now
+    }
+
+    /** The scans of a book don't fit into memory, so they are read when stored. */
+    @Test
+    public void chosenFilesAreReadWhenNeeded() throws Exception {
+        final File folder = Files.createTempDirectory("ahnung").toFile();
+        final File first = new File(folder, "1.png"), second = new File(folder, "2.png");
+        try(AhnungDatabase database = AhnungDatabase.create(
+                DatabaseFiles.inNewFolder(new File(folder, "database")))) {
+            final byte[] red = file("png", Color.RED), blue = file("png", Color.BLUE);
+            Files.write(first.toPath(), red);
+            Files.write(second.toPath(), red);
+            final Document book = new Document(Arrays.asList(new Page(first), new Page(second)));
+            assertEquals("1.png", book.getPages().get(0).toString());
+            assertNotEquals(book.getPages().get(0).getImage(), book.getPages().get(1).getImage());
+            Files.write(second.toPath(), blue);
+            final Document stored = database.insert(book, 0);
+            assertTrue(first.delete());
+            assertEquals(new ImmutableBlob(red), stored.getPages().get(0).getImage().read());
+            assertEquals(new ImmutableBlob(blue), stored.getPages().get(1).getImage().read());
+
+            try {
+                database.insert(new Document(Arrays.asList(new Page(second), new Page(first))), 1);
+                fail("the second page's file is gone");
+            } catch(final SQLException ex) {
+                assertEquals("nothing of it", Collections.singletonList(stored), database.load().getEvidence());
+            }
+        } finally {
+            try(Stream<Path> files = Files.walk(folder.toPath())) {
+                files.sorted(Comparator.reverseOrder()).forEach(file -> file.toFile().delete());
+            }
+        }
     }
 }

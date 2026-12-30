@@ -14,7 +14,6 @@ import java.awt.Insets;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Window;
-import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -23,7 +22,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.IntFunction;
-import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -322,20 +320,15 @@ public class BinarizeDialog extends JDialog {
         setContentPane(content);
 
         getRootPane().setDefaultButton(okButton);
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-                .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "cancel");
-        getRootPane().getActionMap().put("cancel", new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                if(isPicking()) {
-                    pickInkButton.setSelected(false);
-                    pickOtherButton.setSelected(false);
-                    pickingChanged(null);
-                } else {
-                    dispose();
-                }
+        getRootPane().registerKeyboardAction(e -> {
+            if(isPicking()) {
+                pickInkButton.setSelected(false);
+                pickOtherButton.setSelected(false);
+                pickingChanged(null);
+            } else {
+                dispose();
             }
-        });
+        }, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
         updateSourceControls();

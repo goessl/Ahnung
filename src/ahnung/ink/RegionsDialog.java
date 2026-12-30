@@ -12,7 +12,6 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.Window;
-import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Rectangle2D;
@@ -21,7 +20,6 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Locale;
 import java.util.Objects;
-import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
@@ -103,7 +101,7 @@ public class RegionsDialog extends JDialog {
     private final BitSet removed = new BitSet();
     /** Regions per size bin, without the removed ones. */
     private long[] histogram = new long[BINS];
-    /** Regions & ink pixels, without the removed ones. */
+    /** Regions and ink pixels, without the removed ones. */
     private int regionCount;
     private long foreground;
     /** Regions marked (size &le; limit, not removed), in scan order. */
@@ -198,16 +196,8 @@ public class RegionsDialog extends JDialog {
         content.add(south, BorderLayout.SOUTH);
         setContentPane(content);
         getRootPane().setDefaultButton(keepButton);
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-                .put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "removeVisited");
-        getRootPane().getActionMap().put("removeVisited", new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                if(removeButton.isEnabled()) {
-                    removeVisited();
-                }
-            }
-        });
+        getRootPane().registerKeyboardAction(e -> removeButton.doClick(0),
+                KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
 
         recountTimer = new Timer(RECOUNT_DELAY, e -> recount());

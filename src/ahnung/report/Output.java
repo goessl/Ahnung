@@ -31,10 +31,6 @@ final class Output {
 
 
 
-    Path getFolder() {
-        return folder;
-    }
-
     /**
      * @param name relative, with / if it's in a folder
      * @return where to write it

@@ -1,17 +1,14 @@
 package ahnung;
 
-import ahnung.evidence.Describer;
-import ahnung.evidence.Evidence;
-import ahnung.evidence.Instance;
 import ahnung.evidence.NoteArea;
 import ahnung.graph.Decision;
-import ahnung.graph.InstanceKey;
 import betterswing.collections.ListModifications;
 import betterswing.collections.lists.ArrayListModel;
 import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -22,21 +19,20 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import javax.swing.BorderFactory;
-import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
-
 import static ahnung.evidence.Describer.escape;
 import static ahnung.evidence.Describer.noteHtml;
 
 
 
 /**
- * Lists the manual merge decisions, to take some back or write notes on them.
+ * Lists the manual merge decisions, to take some back or write notes on them
+ * unless they are only looked at.
  */
 public class DecisionsPanel extends JPanel implements EditorComponent<List<Decision>> {
 
@@ -54,17 +50,9 @@ public class DecisionsPanel extends JPanel implements EditorComponent<List<Decis
         this.project = project;
         setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
         lDecisions.setVisibleRowCount(14);
-        lDecisions.setCellRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(final JList<?> list,
-                    final Object value, final int index,
-                    final boolean isSelected, final boolean cellHasFocus) {
-                return super.getListCellRendererComponent(list,
-                        describe((Decision)value, isSelected), index, isSelected, cellHasFocus);
-            }
-        });
+        lDecisions.setCellRenderer(TextRenderer.<Decision>ofLines(this::describe));
         final JScrollPane scroll = new JScrollPane(lDecisions);
-        scroll.setPreferredSize(new java.awt.Dimension(640, 300));
+        scroll.setPreferredSize(new Dimension(640, 300));
         add(scroll, BorderLayout.CENTER);
         btRemove.addActionListener(e ->
                 ListModifications.remove(decisions, lDecisions.getSelectedIndices()));
@@ -72,7 +60,8 @@ public class DecisionsPanel extends JPanel implements EditorComponent<List<Decis
         lDecisions.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(final MouseEvent e) {
-                if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e) && btNote.isVisible()) {
+                if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e) && btNote.isVisible()
+                        && Lists.rowAt(lDecisions, e)>=0) {
                     editNote();
                 }
             }
@@ -80,7 +69,7 @@ public class DecisionsPanel extends JPanel implements EditorComponent<List<Decis
         add(Buttons.row(Arrays.asList(btNote, btRemove), Collections.<JButton>emptyList()), BorderLayout.SOUTH);
 
         final JPanel pHeader = new JPanel(new BorderLayout(8, 0));
-        pHeader.add(new JLabel("What you decided is the same (≡) or not (≠):"), BorderLayout.CENTER);
+        pHeader.add(new JLabel("What was decided to be the same (≡) or not (≠):"), BorderLayout.CENTER);
         pHeader.add(Help.button(Help.Topic.DECISIONS), BorderLayout.EAST);
         Help.install(this, Help.Topic.DECISIONS);
         add(pHeader, BorderLayout.NORTH);
@@ -88,20 +77,11 @@ public class DecisionsPanel extends JPanel implements EditorComponent<List<Decis
 
 
 
-    private String describe(final InstanceKey key) {
-        final Evidence evidence = project.getEvidence(key.getEvidenceId());
-        final Instance instance = project.getInstance(key);
-        if(evidence==null || instance==null) {
-            return "(missing)";
-        }
-        return Describer.summary(project.getSchema(), instance) + " in " + evidence;
-    }
-
     /** @return with the note below */
     private String describe(final Decision decision, final boolean selected) {
-        final StringBuilder html = new StringBuilder("<html>").append(escape(describe(decision.getFirst())))
+        final StringBuilder html = new StringBuilder("<html>").append(escape(project.describe(decision.getFirst())))
                 .append(decision.getKind()==Decision.Kind.SAME ? " &nbsp; ≡ &nbsp; " : " &nbsp; ≠ &nbsp; ")
-                .append(escape(describe(decision.getSecond())));
+                .append(escape(project.describe(decision.getSecond())));
         if(decision.getNote() != null) {
             html.append("<br>").append(selected ? "" : "<font color=\"#666666\">")
                 .append(noteHtml(decision.getNote())).append(selected ? "" : "</font>");
@@ -161,9 +141,16 @@ public class DecisionsPanel extends JPanel implements EditorComponent<List<Decis
 
 
 
-    public static Confirmed<List<Decision>>
-        showEditDialog(final Component parent, final Project project) {
-        return EditorDialog.showEditDialog(parent, "Manual decisions",
-                new DecisionsPanel(project), project.getDecisions());
+    /** Edits the decisions of the project, or only shows them if they can't be changed. */
+    static void showDialog(final Component parent, final Project project) {
+        final String title = "Manual decisions";
+        final DecisionsPanel panel = new DecisionsPanel(project);
+        panel.set(project.getDecisions());
+        if(project.isViewing()) {
+            EditorDialog.showViewDialog(parent, title, panel);
+        } else {
+            Storing.storeEntered(parent, "Storing the decisions failed",
+                    () -> EditorDialog.showEditDialog(parent, title, panel), project::setDecisions);
+        }
     }
 }

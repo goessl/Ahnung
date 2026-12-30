@@ -51,7 +51,7 @@ public class HistogramPanel extends JComponent {
     private boolean logScale = true;
     private Color barColor = Color.DARK_GRAY;
     private Color foregroundColor = new Color(255, 0, 0, 40);
-    /** Name of a bin, for the axis & tool tips. */
+    /** Name of a bin, for the axis and tool tips. */
     private IntFunction<String> binLabel = Integer::toString;
     /** Bins labelled on the axis. */
     private int[] ticks = {0, 64, 128, 192, 255};

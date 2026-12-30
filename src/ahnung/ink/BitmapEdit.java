@@ -16,7 +16,7 @@ public final class BitmapEdit extends AbstractUndoableEdit {
 
     private final Bitmap bitmap;
     private final String name;
-    /** Signalled after undo & redo, e.g. to repaint. */
+    /** Signalled after undo and redo, e.g. to repaint. */
     private final Runnable changed;
     private final int firstRow;
     private final int rows;

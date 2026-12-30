@@ -77,7 +77,7 @@ public final class BinarizationSettings {
         hysteresisGap = Math.max(0, Math.min(255, gap));
     }
 
-    /** @return Adaptive: the window's width & height in pixels, odd. */
+    /** @return Adaptive: the window's width and height in pixels, odd. */
     public int getWindow() {
         return window;
     }
@@ -116,7 +116,7 @@ public final class BinarizationSettings {
         this.inkColors = inkColors;
     }
 
-    /** @return What is thresholded: the ink colours if used & picked, else the channel. */
+    /** @return What is thresholded: the ink colours if used and picked, else the channel. */
     public ValueSource getSource() {
         return useInkColors && inkColors != null ? inkColors : channel;
     }

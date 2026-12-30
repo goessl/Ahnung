@@ -2,6 +2,7 @@ package ahnung.report;
 
 import ahnung.db.Stored;
 import ahnung.evidence.Evidence;
+import ahnung.evidence.Page;
 import ahnung.graph.Decision;
 import ahnung.graph.KnowledgeGraph;
 import ahnung.graph.Merger;
@@ -40,7 +41,7 @@ public final class Report {
     @FunctionalInterface
     public interface Progress {
         /**
-         * @param done how much of the evidence is done
+         * @param done how many pages are done
          * @throws CancellationException to stop, what was written is deleted
          */
         void at(int done, int all) throws CancellationException;
@@ -63,8 +64,10 @@ public final class Report {
         this.decisions = Collections.unmodifiableList(new ArrayList<>(decisions));
         colors = new HashMap<>(TypeColors.of(schema));
         for(final Evidence e : evidence) {
-            e.getSnippet().getInstances().forEach(
-                    instance -> colors.computeIfAbsent(instance.getType(), TypeColors::ofUnknown));
+            for(final Page page : e.getPages()) {
+                page.getSnippet().getInstances().forEach(
+                        instance -> colors.computeIfAbsent(instance.getType(), TypeColors::ofUnknown));
+            }
         }
     }
 
@@ -84,17 +87,21 @@ public final class Report {
         boolean finished = false;
         try {
             final KnowledgeGraph graph = Merger.merge(schema, evidence, decisions);
-            final Map<Evidence, Pictures> pictures = new IdentityHashMap<>();
+            final Numbers numbers = new Numbers(schema, evidence, graph.getEntities());
+            final int pages = evidence.stream().mapToInt(e -> e.getPages().size()).sum();
+            final Map<Page, Pictures> pictures = new IdentityHashMap<>();
             for(final Evidence e : evidence) {
-                progress.at(pictures.size(), evidence.size());
-                pictures.put(e, Pictures.write(e, "E" + (pictures.size() + 1), output));
+                for(final Page page : e.getPages()) {
+                    progress.at(pictures.size(), pages);
+                    pictures.put(page, Pictures.write(e, page, numbers, output));
+                }
             }
-            progress.at(evidence.size(), evidence.size());
+            progress.at(pages, pages);
             Files.write(output.file(SCHEMA_FILE), schema.toText().getBytes(StandardCharsets.UTF_8));
             final List<Stored> missing;
             try(final Writer out = Files.newBufferedWriter(output.file(PAGE), StandardCharsets.UTF_8)) {
-                final Page page = new Page(name, LocalDateTime.now(), schema, colors, evidence, decisions,
-                        graph, stored, pictures, out);
+                final ReportPage page = new ReportPage(name, LocalDateTime.now(), schema, colors, evidence, decisions,
+                        graph, stored, pictures, numbers, out);
                 page.write();
                 missing = page.getMissing();
             }

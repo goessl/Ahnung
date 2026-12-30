@@ -5,6 +5,8 @@ import ahnung.db.AhnungDatabase;
 import ahnung.db.Stored;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
+import ahnung.evidence.PageInk;
 import ahnung.evidence.Reference;
 import ahnung.evidence.Snippet;
 import ahnung.graph.Decision;
@@ -25,7 +27,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -67,10 +68,12 @@ public class ReportTest {
 
 
 
-    private static Map<String, Object> values(final Object... pairs) {
-        final Map<String, Object> map = new LinkedHashMap<>();
+    /** @param <V> String for evidence, Object for objects: they have references too */
+    @SuppressWarnings("unchecked")
+    private static <V> Map<String, V> values(final Object... pairs) {
+        final Map<String, V> map = new LinkedHashMap<>();
         for(int i=0; i<pairs.length; i+=2) {
-            map.put((String)pairs[i], pairs[i+1]);
+            map.put((String)pairs[i], (V)pairs[i+1]);
         }
         return map;
     }
@@ -96,17 +99,18 @@ public class ReportTest {
         return Ink.of(bitmap, 20, 30);
     }
 
-    private static Evidence evidence(final String name, final byte[] image, final Instance... objects) {
-        return new Evidence(new ImmutableFileBlob(name, image)).withSnippet(new Snippet(Arrays.asList(objects)));
+    private static Page evidence(final String name, final byte[] image, final Instance... objects) {
+        return new Page(new ImmutableFileBlob(name, image)).withSnippet(new Snippet(Arrays.asList(objects)));
     }
 
     @Before
     public void setUp() throws Exception {
         database = new AhnungDatabase(DriverManager.getConnection(
                 "jdbc:hsqldb:mem:report" + System.nanoTime() + ";shutdown=true", "SA", ""), "Huber <family> & co");
-        final Schema schema = Schema.parse("type Record { Text! parish, Text page, Date written }",
+        final Schema schema = Schema.parse("type Record { Text parish, Text page, Text written }",
                 "type Person { Text forename, Text surname, Text trade, Event birth }\n"
-                + "type Event { Date timestamp, Location location }\ntype Location { Text name }");
+                + "type Event { Date timestamp, Location location }\ntype Location { Text name }\n"
+                + "type Date { Text~ year, Text~ month, Text~ day }");
         database.replaceSchema(schema, Collections.<Evidence>emptyList(), Collections.<Evidence>emptyList(),
                 Collections.<Decision>emptyList());
         large = image(3000, 2000, "jpg");
@@ -116,23 +120,37 @@ public class ReportTest {
             longNote.append("line ").append(i).append('\n');
         }
 
-        final Evidence a = database.insert(evidence("birth.jpg", large,
+        final Page a = database.insert(evidence("birth.jpg", large,
                 new Instance(1, "Person", values("forename", "Paul", "surname", "Huber", "trade", HOSTILE,
                         "birth", new Reference(2), "nickname", "Pauli", "title", ""), Collections.singletonMap("surname", ink()),
                         "Written in the margin"),
-                new Instance(2, "Event", values("timestamp", LocalDate.of(1820, 1, 2), "location", new Reference(3))),
-                new Instance(3, "Location", values("name", "Graz")))
-                .withType("Record", values("page", "12", "written", LocalDate.of(1820, 1, 3), "own", HOSTILE))
+                new Instance(2, "Event", values("timestamp", new Reference(4), "location", new Reference(3))),
+                new Instance(3, "Location", values("name", "Graz")),
+                new Instance(4, "Date", values("year", "1820", "month", "1", "day", "2")))
+                .withType("Record", values("page", "12", "written", "3.1.1820", "own", HOSTILE, "filename", "birth.jpg"))
+                .withInk(Collections.singletonMap("page", ink()))
                 .withNote(longNote.append("last line").toString()), 0);
-        final Evidence b = database.insert(evidence("Größe & co.png", image(300, 200, "png"),
+        final Page b = database.insert(evidence("Größe & co.png", image(300, 200, "png"),
                 new Instance(1, "Person", values("forename", "paul", "surname", "HUBER", "trade", "weaver"),
                         Collections.<String, Ink>emptyMap(), HOSTILE),
                 new Instance(5, "Person", values("forename", "Paul", "surname", "Hueber")),
                 new Instance(6, "Dragon", values("name", "Fafnir"))), 1);
-        final Evidence c = database.insert(evidence("damaged.xyz", damaged), 2);
-        final Evidence d = database.insert(new Evidence("x", null, ahnung.evidence.Image.NONE, null,
-                Collections.<String, Object>emptyMap(), new Snippet(Collections.singletonList(
+        final Page c = database.insert(evidence("damaged.xyz", damaged), 2);
+        final Page d = database.insert(new Page("x", ahnung.evidence.Image.NONE, null,
+                Collections.<String, String>emptyMap(), new Snippet(Collections.singletonList(
                         new Instance(1, "Person", values("forename", "Anna", "surname", "Huber"))))), 3);
+        final Page cover = evidence("cover.png", image(90, 60, "png")).withNote("bound anew");
+        final Page burial = evidence("40.png", image(100, 80, "png"),
+                new Instance(1, "Person", values("forename", "Theresia", "surname", "Moser", "birth", new Reference(2)),
+                        Collections.singletonMap("surname", ink()), null),
+                new Instance(2, "Event", values("timestamp", new Reference(3))),
+                new Instance(3, "Date", values("year", "1799")))
+                .withType("Record", values("page", "40", "filename", "40.png")).withInk(Collections.singletonMap("page", ink()));
+        database.insert(new ahnung.evidence.Document(Arrays.asList(cover, burial))
+                .withType("Record", values("name", "Sterbebuch <II>", "parish", "St. Leonhard",
+                        "title", "Todten-Buch"))
+                .withPageInk(Collections.singletonMap("title", new PageInk(cover.getId(), ink())))
+                .withNote("lent by the parish"), 4);
         assertNotNull(c);
         database.changeDecisions(Collections.<Decision>emptyList(), Arrays.asList(
                 new Decision(Decision.Kind.SAME, new InstanceKey(a.getId(), 1), new InstanceKey(b.getId(), 1),
@@ -190,15 +208,19 @@ public class ReportTest {
         final String text = page.getDocumentElement().getTextContent();
         final String hostile = HOSTILE.replace('\u0001', '\uFFFD');
         for(final Evidence e : database.load().getEvidence()) {
-            final List<Object> texts = new ArrayList<>(e.getValues().values());
-            texts.add(e.getName());
-            texts.add(e.getNote());
-            texts.addAll(e.getValues().keySet());
-            for(final Instance instance : e.getSnippet().getInstances()) {
-                texts.addAll(instance.getValues().values());
-                texts.addAll(instance.getValues().keySet());
-                texts.add(instance.getNote());
-                texts.add("#" + instance.getId() + " " + instance.getType());
+            final List<Object> texts = new ArrayList<>();
+            for(final Evidence part : e.getParts()) {
+                texts.addAll(part.getValues().values());
+                texts.add(part.getNote());
+                texts.addAll(part.getValues().keySet());
+            }
+            for(final Page part : e.getPages()) {
+                for(final Instance instance : part.getSnippet().getInstances()) {
+                    texts.addAll(instance.getValues().values());
+                    texts.addAll(instance.getValues().keySet());
+                    texts.add(instance.getNote());
+                    texts.add("#" + instance.getId() + " " + instance.getType());
+                }
             }
             for(final Object expected : texts) {
                 if(expected instanceof String) {
@@ -249,7 +271,11 @@ public class ReportTest {
         assertArrayEquals(image(300, 200, "png"), Files.readAllBytes(folder.resolve("images/E2.png")));
         assertArrayEquals("the name's ending", damaged, Files.readAllBytes(folder.resolve("images/E3.xyz")));
         assertEquals(new HashSet<>(Arrays.asList(Report.PAGE, Report.SCHEMA_FILE, "images/E1.jpg", "images/E2.png",
-                "images/E3.xyz", "previews/E1.jpg", "ink/E1-1-surname.png", "ink/E1-1-surname-ink.png")), files(folder));
+                "images/E3.xyz", "previews/E1.jpg", "ink/E1-page.png", "ink/E1-page-ink.png",
+                "ink/E1-1-surname.png", "ink/E1-1-surname-ink.png",
+                "images/E5.1.png", "images/E5.2.png", "ink/E5-title.png", "ink/E5-title-ink.png",
+                "ink/E5.2-page.png", "ink/E5.2-page-ink.png", "ink/E5.2-1-surname.png", "ink/E5.2-1-surname-ink.png")),
+                files(folder));
         assertEquals(1400, ImageIO.read(folder.resolve("previews/E1.jpg").toFile()).getWidth());
         final Schema schema = database.load().getSchema();
         assertEquals("can be imported again", schema.toText(), Schema.parseText(new String(
@@ -297,7 +323,7 @@ public class ReportTest {
     /** Sorting many entities of which only some have an attribute of their own. */
     @Test
     public void attributesOfTheirOwnAreSortedToo() throws Exception {
-        final Schema schema = Schema.parse("type Event { Date timestamp, Text place }");
+        final Schema schema = Schema.parse("type Event { Text timestamp, Text place }");
         final Random random = new Random(1);
         for(int run=0; run<20; ++run) {
             final List<Evidence> evidence = new ArrayList<>();
@@ -318,9 +344,9 @@ public class ReportTest {
 
     @Test
     public void numbersAreSortedBySize() throws Exception {
-        final Schema schema = Schema.parse("type House { Number number }");
+        final Schema schema = Schema.parse("type House { Text number }");
         final List<Evidence> evidence = new ArrayList<>();
-        final Object[] sizes = {null, "12a", 112L, 9L, -3L, 12L};
+        final Object[] sizes = {null, "12a", "112", "9", "03", "12"};
         for(int i=0; i<sizes.length; ++i) {
             evidence.add(evidence("e" + i, new byte[0], new Instance(1, "House", values("number", sizes[i])))
                     .withId(Integer.toString(i)));
@@ -330,7 +356,25 @@ public class ReportTest {
                 Merger.merge(schema, evidence, Collections.<Decision>emptyList()).getEntities()).getEntities().get("House")) {
             labels.add(entity.getLabel());
         }
-        assertEquals(Arrays.asList("-3", "9", "12", "112", "12a", ""), labels);
+        assertEquals(Arrays.asList("03", "9", "12", "112", "12a", ""), labels);
+    }
+
+    @Test
+    public void eventsAreSortedByTheirDates() throws Exception {
+        final Schema schema = Schema.parse("type Event { Date timestamp } type Date { Text~ year, Text~ month }");
+        final List<Evidence> evidence = new ArrayList<>();
+        final String[][] dates = {{null, null}, {"1900", "11"}, {"1900", null}, {"1820", "3"}, {"1900", "2"}};
+        for(int i=0; i<dates.length; ++i) {
+            evidence.add(evidence("e" + i, new byte[0], new Instance(1, "Event", values("timestamp", new Reference(2))),
+                    new Instance(2, "Date", values("year", dates[i][0], "month", dates[i][1]))).withId(Integer.toString(i)));
+        }
+        final List<String> labels = new ArrayList<>();
+        for(final Entity entity : new Numbers(schema, evidence,
+                Merger.merge(schema, evidence, Collections.<Decision>emptyList()).getEntities()).getEntities().get("Event")) {
+            labels.add(entity.getLabel());
+        }
+        assertEquals("the exact ones first, unknown ones last",
+                Arrays.asList("1820 3", "1900 2", "1900 11", "1900", ""), labels);
     }
 
     @Test
@@ -357,5 +401,50 @@ public class ReportTest {
         assertEquals(new File(parent, "a report"), ReportDialog.Chooser.proposed(parent, "a report"));
         temporary.newFolder("a report");
         assertEquals(new File(parent, "a report (2)"), ReportDialog.Chooser.proposed(parent, "a report"));
+    }
+
+    @Test
+    public void documentsAreWrittenWithTheirPages() throws Exception {
+        final Path folder = temporary.getRoot().toPath().resolve("report");
+        final List<String> progress = new ArrayList<>();
+        report().write(folder, database.count(), (done, all) -> progress.add(done + "/" + all));
+        assertEquals("pages", Arrays.asList("0/6", "1/6", "2/6", "3/6", "4/6", "5/6", "6/6"), progress);
+        final Document page = parse(folder);
+        final String text = page.getDocumentElement().getTextContent().replaceAll("\\s+", " ");
+        assertTrue(text.contains("5 pieces of evidence, among them 1 document with 2 pages, state "));
+        assertTrue(text.contains("E5: Sterbebuch <II> (2 pages)"));
+        assertTrue(text.contains("Document of 2 pages: E5.1, E5.2"));
+        assertTrue(text.contains("E5.2: 40.png Page 2 of the 2 in E5: Sterbebuch <II>"));
+        assertTrue("where the title is written", text.contains("at 20, 30 on E5.1"));
+        assertTrue("its objects", text.contains("E5.2 #1 Person: Theresia Moser"));
+        assertTrue("nothing was deduced from it", text.contains("E5.1: Sterbebuch <II> › cover.png"));
+        final String untyped = text.substring(text.indexOf("Evidence without type ("), text.indexOf("Evidence without objects ("));
+        assertFalse("the document has one", untyped.contains("E5"));
+        final List<String> ids = attributes(page, "id");
+        assertTrue(ids.toString(), ids.containsAll(Arrays.asList("e5", "e5.1", "e5.2", "e5.2-1", "e5.2-2", "e5.2-3")));
+    }
+
+    /** Evidence needs no name, its number tells it. */
+    @Test
+    public void unnamedEvidenceHasItsNumberOnly() throws Exception {
+        database.insert(new ahnung.evidence.Document(Arrays.asList(evidence("p1.xyz", damaged), evidence(null, damaged))), 5);
+        database.insert(evidence(null, damaged).withType("Record", values("page", "7", "parish", "St. Peter")), 6);
+        final Path folder = temporary.getRoot().toPath().resolve("report");
+        report().write(folder, database.count(), NO_PROGRESS);
+        final Document page = parse(folder);
+        final List<String> headings = new ArrayList<>(), items = new ArrayList<>();
+        final NodeList h3 = page.getElementsByTagName("h3"), li = page.getElementsByTagName("li");
+        for(int i=0; i<h3.getLength(); ++i) {
+            headings.add(h3.item(i).getTextContent());
+        }
+        for(int i=0; i<li.getLength(); ++i) {
+            items.add(li.item(i).getTextContent());
+        }
+        assertTrue(headings.toString(), headings.containsAll(Arrays.asList("E1: birth.jpg", "E4", "E6", "E6.1: p1.xyz", "E6.2")));
+        assertTrue("by its attributes", headings.contains("E7: St. Peter · 7"));
+        assertTrue(items.toString(), items.containsAll(Arrays.asList("E4", "E6", "E6 (2 pages)", "E6.1: p1.xyz", "E6.2")));
+        final String text = page.getDocumentElement().getTextContent().replaceAll("\\s+", " ");
+        assertTrue(text.contains("Page 1 of the 2 in E6 "));
+        assertFalse(text.contains("unnamed"));
     }
 }

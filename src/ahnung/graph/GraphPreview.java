@@ -1,7 +1,7 @@
 package ahnung.graph;
 
-import ahnung.evidence.Evidence;
 import ahnung.evidence.Image;
+import ahnung.evidence.Page;
 import ahnung.evidence.Snippet;
 import ahnung.schema.Schema;
 import ahnung.schema.TypeColors;
@@ -32,7 +32,6 @@ public class GraphPreview extends JPanel {
     private Schema schema = null;
     private Snippet snippet = null;
     private IntConsumer selectionListener = id -> { };
-    private boolean adjusting = false;
 
 
 
@@ -42,7 +41,7 @@ public class GraphPreview extends JPanel {
             @Override
             public void selectionChanged() {
                 final List<Entity> selection = canvas.getSelectedEntities();
-                if(!adjusting && selection.size()==1) {
+                if(selection.size() == 1) {
                     selectionListener.accept(selection.get(0).getKey().getInstanceId());
                 }
             }
@@ -62,8 +61,7 @@ public class GraphPreview extends JPanel {
                 selectionListener.accept(entity.getKey().getInstanceId());
             }
         });
-        canvas.setBadgesShown(false);
-        canvas.setLayered(true);
+        canvas.setLayered();
         ToolTipManager.sharedInstance().unregisterComponent(canvas); //they'd only say "1 evidence"
         canvas.setPreferredSize(new Dimension(320, 220));
         add(canvas, BorderLayout.CENTER);
@@ -81,19 +79,14 @@ public class GraphPreview extends JPanel {
         this.schema = schema;
         this.snippet = snippet;
         graph = Merger.merge(schema, Collections.singletonList(
-                new Evidence(EVIDENCE_ID, null, Image.NONE, null, Collections.<String, Object>emptyMap(), snippet)),
+                new Page(EVIDENCE_ID, Image.NONE, null, Collections.<String, String>emptyMap(), snippet)),
                 Collections.<Decision>emptyList());
         canvas.setGraph(graph, TypeColors.of(schema), Collections.<String>emptySet());
     }
 
     /** @param instanceId object to select, -1 for none */
     public void setSelectedInstance(final int instanceId) {
-        adjusting = true;
-        try {
-            canvas.setSelected(graph.getEntity(new InstanceKey(EVIDENCE_ID, instanceId)));
-        } finally {
-            adjusting = false;
-        }
+        canvas.setSelected(graph.getEntity(new InstanceKey(EVIDENCE_ID, instanceId)));
     }
 
     /** @param listener called with the id of the object the user selects */

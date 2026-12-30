@@ -1,8 +1,9 @@
 package ahnung;
 
-import ahnung.evidence.Describer;
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
 import ahnung.evidence.Reference;
 import ahnung.graph.Entity;
 import ahnung.graph.Link;
@@ -10,17 +11,19 @@ import ahnung.graph.Member;
 import ahnung.graph.StatedValue;
 import java.text.Normalizer;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 
 
 /**
  * What the user searches for: words that all have to be found, ignoring case
  * and accents, in the text of evidence or entities. Types count as text, so
- * "Person Huber" finds persons named Huber, and so do numbers and dates, as
- * dd.MM.yyyy: "1850" finds dates of that year.
+ * "Person Huber" finds persons named Huber and "Date 1850" the dates of that
+ * year.
  * <p>
  * Immutable.
  */
@@ -70,43 +73,66 @@ public final class Search {
         return true;
     }
 
-    private static void append(final StringBuilder text, final String note) {
-        if(note != null) {
-            text.append(' ').append(note);
+    /** @param part nullable */
+    private static void append(final StringBuilder text, final String part) {
+        if(part != null) {
+            text.append(' ').append(part);
         }
     }
 
-    private static void append(final StringBuilder text, final Map<String, Object> values) {
+    private static void append(final StringBuilder text, final Map<String, ?> values) {
         for(final Object value : values.values()) {
             if(!(value instanceof Reference)) {
-                text.append(' ').append(Describer.formatValue(value));
+                text.append(' ').append(value);
             }
         }
     }
 
-    /**
-     * @return whether its name, type and values, and the types and values of
-     *         its objects have all words
-     */
-    public boolean matches(final Evidence evidence) {
-        if(isEmpty()) {
-            return true;
-        }
-        final StringBuilder text = new StringBuilder();
-        if(evidence.getName() != null) {
-            text.append(evidence.getName());
-        }
-        if(evidence.getType() != null) {
-            text.append(' ').append(evidence.getType());
-        }
+    /** Type, values and note, without those of a document's pages. */
+    private static void append(final StringBuilder text, final Evidence evidence) {
+        append(text, evidence.getType());
         append(text, evidence.getValues());
         append(text, evidence.getNote());
-        for(final Instance instance : evidence.getSnippet().getInstances()) {
-            text.append(' ').append(instance.getType());
+    }
+
+    /**
+     * @return whether its type, values and note, and the types, values
+     *         and notes of its objects have all words. In a document they are
+     *         on one page or say what the document is: "Taufbuch Huber"
+     *         finds the document Taufbuch with a page about a Huber.
+     */
+    public boolean matches(final Evidence evidence) {
+        final StringBuilder own = new StringBuilder();
+        append(own, evidence);
+        if(in(own)) {
+            return true;
+        }
+        return evidence.getPages().stream().anyMatch(page -> in(own, evidence, page));
+    }
+
+    /** @return whether the text of the evidence itself together with that of one of its pages has all words */
+    private boolean in(final StringBuilder own, final Evidence evidence, final Page page) {
+        final StringBuilder text = new StringBuilder(own);
+        if(page != evidence) {
+            append(text, page);
+        }
+        for(final Instance instance : page.getSnippet().getInstances()) {
+            append(text, instance.getType());
             append(text, instance.getValues());
             append(text, instance.getNote());
         }
         return in(text);
+    }
+
+    /**
+     * @param document a document that {@link #matches}
+     * @return the pages it's found for, null if it's for what it is itself
+     */
+    public List<Page> getPages(final Document document) {
+        final StringBuilder own = new StringBuilder();
+        append(own, document);
+        return in(own) ? null : document.getPages().stream()
+                .filter(page -> in(own, document, page)).collect(Collectors.toList());
     }
 
     /** @return whether its type, values and notes have all words */

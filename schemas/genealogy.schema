@@ -1,11 +1,17 @@
 // Scans of church records from Matricula Online, and the persons and events in them.
 // To use it: Edit > Edit schema... > Import... For more detail see gramps.schema.
 
-// What evidence is. Attributes marked ! are required.
-evidence type MatriculaOnline { Text! url }
+// What evidence is. A document is e.g. a MatriculaOnlineBook, its pages are of the
+// type MatriculaOnlinePage, with the page number written on them. In the list each is
+// called by its name, or by its filename if it has none.
+evidence type MatriculaOnlineBook { Text name, Text parish, Text signature }
+evidence type MatriculaOnlinePage { Text url, Text pagina }
 
-// What evidence states. References marked = identify: marriages of the same groom
-// or bride are one, unless something contradicts, e.g. their dates.
+// What evidence states. Nothing has to be entered: what isn't stated is left out.
+//
+// Objects agreeing on a text are one, unless something contradicts. Texts marked ~
+// don't count for that, many share them. References marked = do: marriages of the
+// same groom or bride are one, unless something contradicts, e.g. their dates.
 type Person {
     Text forename,
     Text middlename,
@@ -15,6 +21,18 @@ type Person {
     Person father,
     Person mother
 }
-type Event { Date timestamp, Location location }
-type Location { Text name }
+type Event { Date timestamp, Location location, Address address }
+type Location { Text name }     // e.g. a village or parish
 type Marriage { Event event, Person= groom, Person= bride }
+
+// As exact as the evidence: only the year, or up to the hour or minute. Write
+// numbers, also for the month: 1933 fits 1933 7 31, but not 1934.
+type Date {
+    Text~ year,
+    Text~ month,
+    Text~ day,
+    Text~ hour,
+    Text~ minute
+}
+
+type Address { Text street, Text~ number, Text~ city }

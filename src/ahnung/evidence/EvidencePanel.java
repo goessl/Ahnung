@@ -13,6 +13,7 @@ import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
 import betterswing.editor.InvalidInputException;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
 import java.awt.Point;
@@ -21,14 +22,16 @@ import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
-import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
@@ -37,34 +40,37 @@ import javax.swing.SwingUtilities;
 
 
 /**
- * Describes one evidence: what it is at the left, its image (zoomable, to read
- * old handwriting) with the ink marked for their values, and at the right the
- * objects deduced from it.
+ * Describes one evidence, a {@link PagePanel page} or a {@link DocumentPanel
+ * document}: what it is at the left, an image of it (zoomable, to read old
+ * handwriting) with the ink marked for the values of all, and at the right its
+ * details.
  * <p>
- * What it is, see {@link NameAndTypePanel}, is entered when it's added, and
- * corrected only on purpose with a dialog. It can be hidden to make room for
- * the image.
+ * What it is, see {@link TypePanel}, is entered when it's added, and
+ * corrected only on purpose with a dialog; changes of its ink are confirmed
+ * too. It can be hidden to make room for the image.
+ *
+ * @param <E> what it describes
  */
-public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
+abstract class EvidencePanel<E extends Evidence> extends JPanel implements EditorComponent<E> {
 
     /** Kept from one binarisation to the next, also of the next evidence. */
     private static final BinarizationSettings BINARIZATION = new BinarizationSettings();
 
     /** whether what the evidence is was shown last, and how wide */
     private static boolean infoShown = true;
-    private static int infoWidth = 270;
+    private static int infoWidth = 310;
 
     private final Schema schema;
-    private Evidence initial = null;
+    /** "evidence" or "document" */
+    private final String kind;
+    private E initial = null;
     /** new evidence: what it is can be entered, without confirming it */
     private boolean adding = false;
 
-    /** name, image, type and note as shown, maybe corrected; its objects don't count */
-    private final NameAndTypePanel pInfo;
+    /** type, attributes and note as shown, maybe corrected; the details don't count */
+    private final TypePanel<E> pInfo;
     private final JLabel lInfo = new JLabel();
-    private final JButton btCorrect = Buttons.small("✎",
-            "<html>Corrects name, image and type of this evidence."
-            + "<br>They were entered when it was added: correct only mistakes.</html>");
+    private final JButton btCorrect;
     private final SidePanel pInfoSide;
     private final LayeredImagePanel pImage = new LayeredImagePanel();
     private final InkLayer inkLayer = new InkLayer();
@@ -72,34 +78,45 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
     private Ink shownInk = null;
     private final JLabel lNoImage = new JLabel("Not a readable image", JLabel.CENTER);
     private final JPanel pImageHolder = new JPanel(new BorderLayout());
-    private final SnippetPanel pSnippet;
+    private JComponent details = null;
 
 
 
     /**
+     * The details are still to be added with {@link #addDetails}.
+     *
      * @param schema schema to describe the evidence with
+     * @param kind what it is for the user, e.g. "document"
+     * @param correctable what can be corrected, e.g. "type and attributes"
+     * @param topic explains the window
      */
-    public EvidencePanel(final Schema schema) throws NullPointerException {
+    EvidencePanel(final Schema schema, final String kind, final String correctable, final Help.Topic topic)
+            throws NullPointerException {
         super(new BorderLayout());
         this.schema = Objects.requireNonNull(schema);
-        pInfo = new NameAndTypePanel(schema, true);
+        this.kind = kind;
+        pInfo = new TypePanel<>(schema, true);
         pInfo.setLocked(true);
-        pInfo.setImageListener(this::replaceImage);
-        pSnippet = new SnippetPanel(schema);
-        pSnippet.setInkListener(this::showInk);
+        pInfo.setInkListener(() -> {
+            updateInfoTitle();
+            showInk();
+        });
         pImage.getView().addMouseListener(new MouseAdapter() {
             @Override
-            public void mouseClicked(final MouseEvent e) { //ink: go to its value
+            public void mouseClicked(final MouseEvent e) { //ink: go to its value, or take it for the one in the field
                 if(SwingUtilities.isLeftMouseButton(e) && inkLayer.isVisible()) {
                     final Point pixel = pImage.viewToPixel(e.getPoint());
-                    if(pixel != null) {
-                        pSnippet.selectInkAt(pixel.x, pixel.y);
+                    if(pixel!=null && e.isControlDown()) {
+                        takeInkAt(pixel.x, pixel.y);
+                    } else if(pixel != null) {
+                        selectInkAt(pixel.x, pixel.y);
                     }
                 }
             }
         });
 
-        //what it is
+        btCorrect = Buttons.small("✎", "<html>Corrects " + correctable + " of this " + kind + "."
+                + "<br>They were entered when it was added: correct only mistakes.</html>");
         btCorrect.addActionListener(e -> onCorrect());
         final JPanel pInfoForm = new JPanel(new BorderLayout()) { //as wide as it's shown
             @Override
@@ -112,17 +129,7 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
         spInfo.setBorder(BorderFactory.createEtchedBorder());
         spInfo.getVerticalScrollBar().setUnitIncrement(16);
         pInfoSide = new SidePanel(lInfo, spInfo, infoWidth, btCorrect);
-        Help.install(this, Help.Topic.DESCRIBING);
-
-        //the objects' form fits, the image gets most of the rest
-        pImageHolder.add(pImage, BorderLayout.CENTER);
-        pImageHolder.setPreferredSize(new Dimension(320, 0));
-        pSnippet.setPreferredSize(new Dimension(540, 0));
-        final JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, pImageHolder, pSnippet);
-        split.setResizeWeight(0.9);
-        split.setBorder(BorderFactory.createEmptyBorder());
-        add(pInfoSide.leftOf(split, "What this evidence is: name, type and note"), BorderLayout.CENTER);
-        pInfoSide.setShown(infoShown);
+        Help.install(this, topic);
         setBorder(BorderFactory.createEmptyBorder(6, 6, 0, 6));
 
         //big, but within the screen
@@ -131,10 +138,80 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
                                        Math.min(820, screen.height * 80 / 100)));
     }
 
+    /**
+     * Lays out the panel with the details at the right.
+     *
+     * @param width of the details, the image gets most of the rest
+     */
+    final void addDetails(final JComponent details, final int width) {
+        this.details = details;
+        pImageHolder.add(pImage, BorderLayout.CENTER);
+        pImageHolder.setPreferredSize(new Dimension(320, 0));
+        details.setPreferredSize(new Dimension(width, 0));
+        final JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, pImageHolder, details);
+        split.setResizeWeight(0.9);
+        split.setBorder(BorderFactory.createEmptyBorder());
+        add(pInfoSide.leftOf(split, "What this " + kind + " is: type, attributes and note"), BorderLayout.CENTER);
+        pInfoSide.setShown(infoShown);
+    }
 
+
+
+    //ink of the details, unless they have none
+
+    /** @return the ink of the details on the image, a new list */
+    List<Ink> getDetailsInk() {
+        return new ArrayList<>();
+    }
+
+    /** @return the selected ink of the details, null if there is none */
+    Ink getSelectedDetailsInk() {
+        return null;
+    }
+
+    /**
+     * @param again whether the first of the details sharing the ink follows
+     *        the last one
+     * @return whether a detail with ink at the pixel was selected, the next
+     *         one if it's selected already
+     */
+    boolean selectDetailsInkAt(final int x, final int y, final boolean again) {
+        return false;
+    }
+
+    /** The detail whose field was used last takes the ink at the pixel, marked for another value. */
+    void takeInkAt(final int x, final int y) { }
+
+    /** @param editing edits ink on the image, null if there is no image */
+    void setDetailsInkEditing(final InkEditing editing) { }
+
+    /** Shows the page with the id, it's another one than is shown now. */
+    abstract void turnTo(String pageId);
+
+    /** Shows the details and the image of the evidence set. */
+    abstract void showDetails(E evidence);
+
+    /**
+     * @param info the evidence, maybe described differently
+     * @return the evidence with the details as entered
+     */
+    abstract E withDetails(E info) throws InvalidInputException;
+
+    /** What the evidence is was corrected. */
+    void corrected(final E before, final E after) { }
+
+
+
+    final TypePanel<E> getInfo() {
+        return pInfo;
+    }
+
+    final LayeredImagePanel getImagePanel() {
+        return pImage;
+    }
 
     /** New evidence: what it is can be entered too, that comes first. */
-    private void setAdding() {
+    final void setAdding() {
         adding = true;
         pInfo.setLocked(false);
         pInfoSide.setShown(true);
@@ -157,46 +234,36 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
 
     private void updateInfoTitle() {
         final boolean corrected = !adding && initial!=null
-                && !NameAndTypePanel.changes(initial, pInfo.getShown()).isEmpty();
-        lInfo.setText("<html><b>This evidence</b>"
+                && !TypePanel.changes(initial, pInfo.getShown()).isEmpty();
+        lInfo.setText("<html><b>This " + kind + "</b>"
                 + (corrected ? " <font color=\"#be0000\">corrected</font>" : "") + "</html>");
         lInfo.setToolTipText(corrected ? "Stored with OK" : null);
     }
 
-    /** Corrects name, image and type of stored evidence on purpose. The dialog is beside the image. */
+    /** Corrects what stored evidence is on purpose. The dialog is beside the image. */
     private void onCorrect() {
-        final Evidence shown = pInfo.getShown();
-        final Confirmed<Evidence> corrected = NameAndTypePanel.showCorrectDialog(pSnippet, schema, initial, shown);
+        final E shown = pInfo.getShown();
+        final String page = pInfo.getShownPage();
+        final Confirmed<E> corrected = TypePanel.showCorrectDialog(details, schema, initial, shown);
         if(corrected.isPresent()) {
             pInfo.set(corrected.get());
+            pInfo.setShownPage(page);
             updateInfoTitle();
-            if(!corrected.get().getImage().equals(shown.getImage())) {
-                replaceImage(corrected.get().getImage());
-            }
+            showInk();
+            corrected(shown, corrected.get());
         }
     }
 
-    /** Another image of the same evidence: the ink stays where it was marked. */
-    private void replaceImage(final Image image) {
-        final BufferedImage before = pImage.getImage();
-        showImage(image);
-        final BufferedImage after = pImage.getImage();
-        if(before!=null && after!=null && !pSnippet.getAllInk().isEmpty()
-                && (before.getWidth()!=after.getWidth() || before.getHeight()!=after.getHeight())) {
-            JOptionPane.showMessageDialog(this,
-                    "The new image has another size: the ink marked so far may be in the wrong place.\n"
-                    + "Check it and mark it again with ✒ where necessary.",
-                    "Marked ink", JOptionPane.WARNING_MESSAGE);
-        }
-    }
-
-    private void showImage(final Image image) {
+    /** @param image the image to show, that of the page shown */
+    final void showImage(final Image image) {
         final BufferedImage decoded = ImageFiles.read(image);
         pImage.setImage(decoded);
         if(decoded != null) {
             pImage.addOverlay(inkLayer);
         }
-        pSnippet.setInkEditing(decoded!=null ? this::editInk : null);
+        final InkEditing editing = decoded!=null ? this::editInk : null;
+        setDetailsInkEditing(editing);
+        pInfo.setInkEditing(editing);
         showInk();
         pImageHolder.removeAll();
         pImageHolder.add(decoded!=null ? pImage : lNoImage, BorderLayout.CENTER);
@@ -204,10 +271,34 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
         pImageHolder.repaint();
     }
 
+    /** @return the ink on the image of the evidence's own values and of its details */
+    final List<Ink> getAllInk() {
+        final List<Ink> all = getDetailsInk();
+        all.addAll(pInfo.getInk().values());
+        return all;
+    }
+
+    /**
+     * Goes to the value whose ink is at the pixel, if there is one: a
+     * detail's, else the evidence's own. If several share it each click goes to the next.
+     */
+    private void selectInkAt(final int x, final int y) {
+        final String attribute = pInfo.getAttributeAt(x, y);
+        if(!selectDetailsInkAt(x, y, attribute == null) && attribute != null) {
+            pInfoSide.setShown(true);
+            pInfo.selectAttribute(attribute);
+        }
+    }
+
     /** Shows the marked ink, the selected value's in its own colour and in view. */
-    private void showInk() {
-        final Ink selected = pSnippet.getSelectedInk();
-        inkLayer.setInk(pSnippet.getAllInk(), selected);
+    final void showInk() {
+        final PageInk own = pInfo.getSelectedInk();
+        if(own!=null && !own.getPageId().equals(pInfo.getShownPage())) {
+            turnTo(own.getPageId()); //shows it
+            return;
+        }
+        final Ink selected = own!=null ? own.getInk() : getSelectedDetailsInk();
+        inkLayer.setInk(getAllInk(), selected);
         if(selected!=null && !selected.equals(shownInk)) {
             final Rectangle visible = pImage.getVisiblePixels();
             final Rectangle bounds = selected.getBounds();
@@ -219,32 +310,21 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
     }
 
     /** Edits a value's ink in an {@link InkEditor}, starting where the image is shown here. */
-    private void editInk(final String what, final Ink ink, final List<Ink> others, final Consumer<Ink> done) {
+    private void editInk(final String what, final Ink ink, final BiPredicate<Component, Ink> confirmation,
+                         final Consumer<Ink> done) {
         final BufferedImage image = pImage.getImage();
         if(image == null) {
             return;
         }
+        final List<Ink> others = getAllInk();
+        others.removeAll(Collections.singleton(ink)); //also of values sharing it
         final InkEditor editor = new InkEditor(SwingUtilities.getWindowAncestor(this), image, BINARIZATION,
                 what, ink, others, pImage.getVisiblePixels());
+        editor.setConfirmation(confirmation);
         editor.showModal();
         if(editor.isConfirmed()) {
             done.accept(editor.getInk());
         }
-    }
-
-    /**
-     * @param instanceId object to show in the form
-     */
-    public void selectInstance(final int instanceId) {
-        pSnippet.setSelectedId(instanceId);
-    }
-
-    /**
-     * @return id in the set evidence to id now, for the objects not removed;
-     *         they differ after renumbering
-     */
-    public Map<Integer, Integer> getIdMapping() {
-        return pSnippet.getIdMapping();
     }
 
 
@@ -253,7 +333,6 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
     public void setEditable(final boolean editable) {
         btCorrect.setVisible(editable && !adding);
         pInfo.setEditable(editable);
-        pSnippet.setEditable(editable);
     }
 
     @Override
@@ -261,49 +340,38 @@ public class EvidencePanel extends JPanel implements EditorComponent<Evidence> {
         if(initial == null) {
             return false;
         }
-        final Evidence shown = pInfo.getShown();
+        final E shown = pInfo.getShown();
         try {
-            final Snippet snippet = pSnippet.get();
-            return !NameAndTypePanel.changes(initial, shown).isEmpty()
+            return !TypePanel.changes(initial, shown).isEmpty()
+                   || !pInfo.getPageInk().equals(initial.getPageInk()) //evidence has no ink without a value
                    || !Objects.equals(initial.getNote(), shown.getNote())
-                   || !snippet.equals(initial.getSnippet());
+                   || !withDetails(initial).equals(initial);
         } catch(final InvalidInputException ex) {
             return true;
         }
     }
 
     /**
-     * @return the evidence with the objects and note entered, and name and
-     *         type as entered or corrected
+     * @return the evidence with the details and note entered and the ink
+     *         marked, and type and attributes as entered or corrected
      */
     @Override
-    public Evidence get() throws InvalidInputException {
-        final Evidence info;
+    public E get() throws InvalidInputException {
+        final E info;
         try {
             info = pInfo.get();
         } catch(final InvalidInputException ex) {
             pInfoSide.setShown(true); //with what's invalid
             throw ex;
         }
-        return info.withSnippet(pSnippet.get());
+        return withDetails(info);
     }
 
     @Override
-    public void set(final Evidence evidence) {
+    public void set(final E evidence) {
         initial = Objects.requireNonNull(evidence);
         pInfo.set(evidence);
         updateInfoTitle();
-        showImage(evidence.getImage());
-        pSnippet.set(evidence.getSnippet());
-    }
-
-
-
-    /** @return to add evidence: what it is can be entered too */
-    public static EvidencePanel ofNew(final Schema schema, final Evidence evidence) {
-        final EvidencePanel panel = new EvidencePanel(schema);
-        panel.setAdding();
-        panel.set(evidence);
-        return panel;
+        showDetails(evidence);
     }
 }

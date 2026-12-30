@@ -3,6 +3,7 @@ package ahnung.report;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.ImageFiles;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
 import ahnung.ink.Ink;
 import betterswing.blobs.ImmutableBlob;
 import java.awt.Color;
@@ -34,9 +35,9 @@ import javax.imageio.stream.MemoryCacheImageOutputStream;
 
 
 /**
- * The files written for one evidence: its image as it is, a smaller one to
- * show if it's large, and the marked ink. The names are relative to the
- * report.
+ * The files written for one page: its image as it is, a smaller one to show
+ * if it's large, and the marked ink, that of its document too. The names are
+ * relative to the report.
  */
 final class Pictures {
 
@@ -71,39 +72,60 @@ final class Pictures {
     int width = 0, height = 0;
     /** the image to show, null if it can't be */
     String shown = null;
-    /** by object number and attribute */
-    private final Map<Integer, Map<String, InkFiles>> ink = new HashMap<>();
+    /** of the values of the page and of the document it's in, by their id and the attribute */
+    private final Map<String, Map<String, InkFiles>> evidenceInk = new HashMap<>();
+    /** of the values of its objects, by their number and the attribute */
+    private final Map<Integer, Map<String, InkFiles>> objectInk = new HashMap<>();
 
 
 
     private Pictures() { }
 
     /**
-     * @param number of the evidence, e.g. "E12"
+     * @param evidence the page itself or the document it's in
      * @throws IOException if the image can't be read from the database, or a file not be written
      */
-    static Pictures write(final Evidence evidence, final String number, final Output output) throws IOException {
+    static Pictures write(final Evidence evidence, final Page page, final Numbers numbers, final Output output)
+            throws IOException {
         final Pictures pictures = new Pictures();
-        final BufferedImage image = evidence.getImage().isNone() ? null
-                : pictures.writeImage(evidence, number, output);
-        for(final Instance instance : evidence.getSnippet().getInstances()) {
-            for(final Map.Entry<String, Ink> entry : instance.getInk().entrySet()) {
-                pictures.ink.computeIfAbsent(instance.getId(), k -> new HashMap<>()).put(entry.getKey(),
-                        writeInk(image, entry.getValue(), "ink/" + number + "-" + instance.getId() + "-"
-                                + entry.getKey().replaceAll("[^A-Za-z0-9]+", "_"), output));
-            }
+        final String number = numbers.of(page);
+        final BufferedImage image = page.getImage().isNone() ? null : pictures.writeImage(page, number, output);
+        pictures.evidenceInk.put(page.getId(), writeInk(image, page.getInk(), number, output));
+        if(evidence != page) {
+            pictures.evidenceInk.put(evidence.getId(),
+                    writeInk(image, evidence.getInkOn(page), numbers.of(evidence), output));
+        }
+        for(final Instance instance : page.getSnippet().getInstances()) {
+            pictures.objectInk.put(instance.getId(),
+                    writeInk(image, instance.getInk(), number + "-" + instance.getId(), output));
         }
         return pictures;
     }
 
+    /**
+     * @param image null if there is none
+     * @param ink by attribute
+     * @param number of the evidence or object, e.g. "E12", "E12.3" or "E12-3"
+     * @return the files by attribute
+     */
+    private static Map<String, InkFiles> writeInk(final BufferedImage image, final Map<String, Ink> ink,
+                                                  final String number, final Output output) throws IOException {
+        final Map<String, InkFiles> files = new HashMap<>();
+        for(final Map.Entry<String, Ink> entry : ink.entrySet()) {
+            files.put(entry.getKey(), writeInk(image, entry.getValue(),
+                    "ink/" + number + "-" + entry.getKey().replaceAll("[^A-Za-z0-9]+", "_"), output));
+        }
+        return files;
+    }
+
     /** @return the image, null if it can't be read */
-    private BufferedImage writeImage(final Evidence evidence, final String number, final Output output)
+    private BufferedImage writeImage(final Page page, final String number, final Output output)
             throws IOException {
-        final ImmutableBlob blob = evidence.getImage().read();
+        final ImmutableBlob blob = page.getImage().read();
         final String name = formatName(blob);
         format = name!=null ? name.toUpperCase(Locale.ROOT) : null;
         length = blob.getLength();
-        file = output.unique("images/" + number, ending(name, evidence.getName()));
+        file = output.unique("images/" + number, ending(name, page.getValues().get(Evidence.FILE_NAME)));
         final MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -144,7 +166,7 @@ final class Pictures {
         }
     }
 
-    /** @return e.g. ".jpg": that of the format, else that of the evidence's name */
+    /** @return e.g. ".jpg": that of the format, else that of the file's name, null if unknown */
     private static String ending(final String format, final String name) {
         if(format != null) {
             return "." + (format.equals("jpeg") ? "jpg" : format.replaceAll("[^a-z0-9]", ""));
@@ -206,9 +228,13 @@ final class Pictures {
 
 
 
+    /** @return the files of the ink on this page of a value of the page or its document, null if there is none */
+    InkFiles getInk(final Evidence evidence, final String attribute) {
+        return evidenceInk.get(evidence.getId()).get(attribute);
+    }
+
     /** @return the files of the value's ink, null if it has none */
     InkFiles getInk(final Instance instance, final String attribute) {
-        final Map<String, InkFiles> files = ink.get(instance.getId());
-        return files!=null ? files.get(attribute) : null;
+        return objectInk.get(instance.getId()).get(attribute);
     }
 }

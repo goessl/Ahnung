@@ -2,37 +2,32 @@ package ahnung.evidence;
 
 import ahnung.Buttons;
 import ahnung.Help;
+import ahnung.Question;
+import ahnung.TextRenderer;
 import ahnung.graph.GraphPreview;
 import ahnung.ink.Ink;
 import ahnung.ink.InkEditor;
-import ahnung.ink.InkLayer;
 import ahnung.schema.Attribute;
-import ahnung.schema.Primitive;
 import ahnung.schema.Schema;
 import ahnung.schema.Type;
 import betterswing.collections.ListModifications;
 import betterswing.collections.lists.ArrayListModel;
 import betterswing.editor.EditorComponent;
 import betterswing.editor.InvalidInputException;
-import betterswing.localdate.NullableLocalDateField;
-import betterswing.localdate.NullableLocalDateFormatter;
 import betterswing.text.NullableTextField;
 import java.awt.BorderLayout;
-import java.awt.Component;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
-import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.FocusListener;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
-import java.text.ParseException;
-import java.time.LocalDate;
+import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -43,11 +38,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.function.Consumer;
-import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.DefaultComboBoxModel;
-import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -78,17 +71,6 @@ import javax.swing.event.DocumentListener;
  */
 public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
-    /** Edits the ink of a value on the image. */
-    interface InkEditing {
-        /**
-         * @param what whose ink it is, e.g. "birth of #1 Person"
-         * @param ink its ink so far, null if none
-         * @param others the other values' ink
-         * @param done gets the ink marked (null if none), unless cancelled
-         */
-        void edit(String what, Ink ink, List<Ink> others, Consumer<Ink> done);
-    }
-
     /** attribute, value, ? and ✒, － */
     private static final int FORM_COLUMNS = 4;
 
@@ -100,44 +82,9 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
     };
 
     /** Value type of a new attribute: refers to objects of a type not listed. */
-    private static final Object OTHER_TYPE = new Object() {
-        @Override
-        public String toString() {
-            return "→ Other type…";
-        }
-    };
+    private static final String OTHER_TYPE = "Other type…";
 
 
-
-    /** What an attribute holds. */
-    private enum Kind {
-        TEXT("Text"), NUMBER("Number"), DATE("Date"), OBJECT("Object");
-
-        private final String text;
-
-        Kind(final String text) {
-            this.text = text;
-        }
-
-        static Kind of(final Object value) {
-            return value instanceof Long ? NUMBER
-                   : value instanceof LocalDate ? DATE
-                   : value instanceof Reference ? OBJECT
-                   : TEXT;
-        }
-
-        static Kind of(final Attribute attribute) {
-            return attribute.isReference() ? OBJECT
-                   : attribute.getPrimitive()==Primitive.NUMBER ? NUMBER
-                   : attribute.getPrimitive()==Primitive.DATE ? DATE
-                   : TEXT;
-        }
-
-        @Override
-        public String toString() {
-            return text;
-        }
-    }
 
     /** Mutable working copy of an instance. */
     private static final class Draft {
@@ -146,8 +93,8 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         int id;
         String typeName;
         final Map<String, Object> values = new LinkedHashMap<>();
-        /** attributes the type hasn't got, shown also while they're empty */
-        final Map<String, Kind> added = new LinkedHashMap<>();
+        /** attributes the type hasn't got, shown also while they're empty: whether they refer to objects */
+        final Map<String, Boolean> added = new LinkedHashMap<>();
         /** type of the objects an added attribute refers to */
         final Map<String, String> targets = new LinkedHashMap<>();
         /** the ink stating a value, kept while the value is being retyped */
@@ -174,20 +121,12 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         }
     }
 
-    /** Writes a form field into the shown draft. */
-    private interface FieldEditor {
-        /**
-         * @param strict whether invalid input is an error, else it's
-         *        ignored (while typing)
-         */
-        void commit(boolean strict) throws InvalidInputException;
-    }
-
 
 
     private final Schema schema;
     private final ArrayListModel<Draft> drafts = new ArrayListModel<>();
-    private final List<FieldEditor> editors = new ArrayList<>();
+    /** write the fields of the shown form into its draft */
+    private final List<Runnable> editors = new ArrayList<>();
     private Snippet initial = Snippet.EMPTY;
     private Draft shown = null;
     /** attribute whose editor gets the focus when the form is shown next */
@@ -201,10 +140,11 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
     /** the attribute of the selected ink, null if none */
     private String inkAttribute = null;
     private Runnable inkListener = () -> { };
+    private Runnable inkSelectionListener = () -> { };
     /** null if there is no image to mark ink on */
     private InkEditing inkEditing = null;
     /** the ✒ buttons of the shown form, by attribute */
-    private final Map<String, JButton> inkButtons = new LinkedHashMap<>();
+    private final Map<String, InkButton> inkButtons = new LinkedHashMap<>();
     /** the value editors of the shown form, by attribute */
     private final Map<String, JComponent> fields = new LinkedHashMap<>();
 
@@ -226,29 +166,17 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
         //objects
         lObjects.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        lObjects.setCellRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(final JList<?> list,
-                    final Object value, final int index,
-                    final boolean isSelected, final boolean cellHasFocus) {
-                return super.getListCellRendererComponent(list,
-                        describe((Draft)value), index, isSelected, cellHasFocus);
-            }
-        });
+        lObjects.setCellRenderer(new TextRenderer<Draft>(this::describe));
         lObjects.addListSelectionListener(e -> {
             if(!e.getValueIsAdjusting()) {
                 onSelection();
             }
         });
-        lObjects.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "remove");
-        lObjects.getActionMap().put("remove", new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                if(editable) {
-                    onRemove();
-                }
+        lObjects.registerKeyboardAction(e -> {
+            if(editable) {
+                onRemove();
             }
-        });
+        }, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), JComponent.WHEN_FOCUSED);
         final JPanel pTitle = new JPanel(new BorderLayout());
         pTitle.setBorder(BorderFactory.createEmptyBorder(3, 4, 0, 0));
         pTitle.add(new JLabel("<html><b>Objects deduced from this evidence</b></html>"), BorderLayout.CENTER);
@@ -285,6 +213,13 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
 
 
+    private String summary(final Draft draft) {
+        return Describer.summary(schema, draft.toInstance(), id -> {
+            final Draft target = draft(id);
+            return target!=null ? target.toInstance() : null;
+        });
+    }
+
     private String describe(final Draft draft) {
         final StringJoiner incoming = new StringJoiner(", ");
         for(final Draft other : drafts) {
@@ -295,7 +230,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                 }
             }
         }
-        final String summary = Describer.summary(schema, draft.toInstance());
+        final String summary = summary(draft);
         return incoming.length()==0 ? summary : summary + "   ← " + incoming;
     }
 
@@ -314,24 +249,16 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
     }
 
     /** @return the object type's attributes, then the others of the draft */
-    private List<String> attributes(final Draft draft) {
-        final List<String> result = new ArrayList<>();
+    private Set<String> attributes(final Draft draft) {
+        final Set<String> result = new LinkedHashSet<>();
         final Type objectType = objectType(draft);
         if(objectType != null) {
             for(final Attribute defined : objectType.getAttributes()) {
                 result.add(defined.getName());
             }
         }
-        for(final String attribute : draft.values.keySet()) {
-            if(!result.contains(attribute)) {
-                result.add(attribute);
-            }
-        }
-        for(final String attribute : draft.added.keySet()) {
-            if(!result.contains(attribute)) {
-                result.add(attribute);
-            }
-        }
+        result.addAll(draft.values.keySet());
+        result.addAll(draft.added.keySet());
         return result;
     }
 
@@ -341,17 +268,14 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         return objectType!=null ? objectType.getAttribute(attribute) : null;
     }
 
-    /** @return what the attribute holds: its value's kind, else as declared */
-    private Kind kind(final Draft draft, final String attribute) {
+    /** @return whether the attribute refers to an object, else it's a text: as its value, else as declared */
+    private boolean isReference(final Draft draft, final String attribute) {
         final Object value = draft.values.get(attribute);
         if(value != null) {
-            return Kind.of(value);
-        }
-        if(draft.added.containsKey(attribute)) {
-            return draft.added.get(attribute);
+            return value instanceof Reference;
         }
         final Attribute defined = typeAttribute(draft, attribute);
-        return defined!=null ? Kind.of(defined) : Kind.TEXT;
+        return draft.added.getOrDefault(attribute, defined!=null && defined.isReference());
     }
 
     /**
@@ -375,37 +299,19 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
     /** @return the object types, then the other types of this evidence */
     private List<String> typeNames() {
-        final List<String> names = new ArrayList<>();
+        final Set<String> names = new LinkedHashSet<>();
         for(final Type objectType : schema.getObjectTypes()) {
             names.add(objectType.getName());
         }
         for(final Draft draft : drafts) {
-            if(!names.contains(draft.typeName)) {
-                names.add(draft.typeName);
-            }
+            names.add(draft.typeName);
         }
-        return names;
+        return new ArrayList<>(names);
     }
 
-    /**
-     * Asks for a name until it's valid.
-     *
-     * @return the name, null if cancelled
-     */
-    private String askName(final String title, final String message, final String initial) {
-        String text = initial;
-        while(true) {
-            final Object answer = JOptionPane.showInputDialog(this, message, title,
-                    JOptionPane.QUESTION_MESSAGE, null, null, text);
-            if(answer == null) {
-                return null;
-            }
-            text = answer.toString().trim();
-            if(Schema.isTypeName(text)) {
-                return text;
-            }
-            JOptionPane.showMessageDialog(this, Schema.NAME_RULE, title, JOptionPane.WARNING_MESSAGE);
-        }
+    /** @return the name of a type, null if cancelled */
+    private String askTypeName(final String title, final String message) {
+        return Question.askName(this, title, message, name -> Schema.isTypeName(name) ? null : Schema.NAME_RULE);
     }
 
     /**
@@ -435,7 +341,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         final JMenuItem other = new JMenuItem("Other type…");
         other.setToolTipText("An object of a type the schema hasn't got");
         other.addActionListener(e -> {
-            final String name = askName(title, "Type:", "");
+            final String name = askTypeName(title, "Type:");
             if(name != null) {
                 chosen.accept(name);
             }
@@ -466,40 +372,17 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         btRemove.setEnabled(selected);
     }
 
-    private void showError(final InvalidInputException ex) {
-        JOptionPane.showMessageDialog(this, ex.getMessage(),
-                "Invalid input", JOptionPane.ERROR_MESSAGE);
-        ex.getComponent().requestFocusInWindow();
+
+
+    private void commitForm() {
+        editors.forEach(Runnable::run);
     }
 
-
-
-    private void commitForm(final boolean strict) throws InvalidInputException {
-        for(final FieldEditor editor : editors) {
-            editor.commit(strict);
-        }
-    }
-
-    /** While typing: invalid input is ignored for now. */
+    /** While typing. */
     private void commitLive() {
-        try {
-            commitForm(false);
-        } catch(final InvalidInputException ex) {
-            //not while typing
-        }
+        commitForm();
         lObjects.repaint();
         updatePreview();
-    }
-
-    /** @return whether the shown form is valid and was committed */
-    private boolean commitShown() {
-        try {
-            commitForm(true);
-            return true;
-        } catch(final InvalidInputException ex) {
-            showError(ex);
-            return false;
-        }
     }
 
     private void select(final Draft draft) {
@@ -515,28 +398,14 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         if(selected == shown) {
             return;
         }
-        try {
-            commitForm(true);
-        } catch(final InvalidInputException ex) {
-            adjusting = true;
-            try {
-                select(shown);
-            } finally {
-                adjusting = false;
-            }
-            pPreview.setSelectedInstance(getSelectedId());
-            showError(ex);
-            return;
-        }
+        commitForm();
         showForm(selected);
         updatePreview();
     }
 
     private void createAndSelect(final String typeName,
                                  final Draft owner, final String attribute) {
-        if(!commitShown()) {
-            return;
-        }
+        commitForm();
         final Draft draft = new Draft(-1, nextId++, typeName);
         drafts.add(draft);
         if(owner != null) {
@@ -558,16 +427,14 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         attributes.addAll(draft.ink.keySet());
         for(final String attribute : attributes) {
             if(type==null || type.getAttribute(attribute)==null) {
-                draft.added.putIfAbsent(attribute, kind(draft, attribute));
+                draft.added.putIfAbsent(attribute, isReference(draft, attribute));
             }
         }
     }
 
     /** The values stay, those not in the new object type as extra attributes. */
     private void onChangeType(final Draft draft, final JComponent anchor) {
-        if(!commitShown()) {
-            return;
-        }
+        commitForm();
         chooseType(anchor, "Change type of #" + draft.id, name -> {
             if(!name.equals(draft.typeName)) {
                 keepOthers(draft, name);
@@ -580,30 +447,15 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
     }
 
     private void onAddAttribute(final Draft draft) {
-        if(!commitShown()) {
-            return;
-        }
+        commitForm();
         final JTextField tfName = new JTextField(18);
-        final DefaultComboBoxModel<Object> types = new DefaultComboBoxModel<>();
-        types.addElement(Kind.TEXT);
-        types.addElement(Kind.NUMBER);
-        types.addElement(Kind.DATE);
-        for(final String typeName : typeNames()) {
-            types.addElement(typeName);
-        }
-        types.addElement(OTHER_TYPE);
-        final JComboBox<Object> cbKind = new JComboBox<>(types);
-        cbKind.setMaximumRowCount(16);
-        cbKind.setToolTipText("Text, whole number, date or a reference to another object of this evidence, of a type");
-        cbKind.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(final JList<?> list, final Object value,
-                    final int index, final boolean selected, final boolean focused) {
-                return super.getListCellRendererComponent(list,
-                        value instanceof String ? "→ " + value : String.valueOf(value),
-                        index, selected, focused);
-            }
-        });
+        final JComboBox<String> cbValue = new JComboBox<>();
+        cbValue.addItem(Attribute.TEXT);
+        typeNames().forEach(cbValue::addItem);
+        cbValue.addItem(OTHER_TYPE);
+        cbValue.setMaximumRowCount(16);
+        cbValue.setToolTipText("Text, or a reference to another object of this evidence, of a type");
+        cbValue.setRenderer(new TextRenderer<String>(item -> Attribute.TEXT.equals(item) ? item : "→ " + item));
         final JPanel panel = new JPanel(new GridBagLayout());
         final GridBagConstraints c = new GridBagConstraints();
         c.insets = new Insets(2, 2, 2, 6);
@@ -618,7 +470,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         panel.add(new JLabel("Value"), c);
         c.gridx = 1;
         c.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(cbKind, c);
+        panel.add(cbValue, c);
         tfName.addHierarchyListener(e -> { //JOptionPane focuses its buttons
             if((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED)!=0 && tfName.isShowing()) {
                 SwingUtilities.invokeLater(tfName::requestFocusInWindow);
@@ -626,15 +478,14 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         });
 
         final String title = "Add attribute to #" + draft.id + " " + draft.typeName;
-        String name;
-        Object type;
+        String name, type;
         while(true) {
             if(JOptionPane.showConfirmDialog(this, panel, title, JOptionPane.OK_CANCEL_OPTION,
                     JOptionPane.PLAIN_MESSAGE) != JOptionPane.OK_OPTION) {
                 return;
             }
             name = tfName.getText().trim();
-            type = cbKind.getSelectedItem();
+            type = (String)cbValue.getSelectedItem();
             final String problem = !Schema.isAttributeName(name) ? Schema.NAME_RULE
                     : attributes(draft).contains(name)
                       ? "#" + draft.id + " already has an attribute " + name + "."
@@ -643,28 +494,25 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                 JOptionPane.showMessageDialog(this, problem, title, JOptionPane.WARNING_MESSAGE);
                 continue;
             }
-            if(type == OTHER_TYPE) {
-                type = askName(title, "Type of the objects " + name + " refers to:", "");
+            if(OTHER_TYPE.equals(type)) {
+                type = askTypeName(title, "Type of the objects " + name + " refers to:");
                 if(type == null) {
                     continue;
                 }
             }
             break;
         }
-        if(type instanceof Kind) {
-            draft.added.put(name, (Kind)type);
-        } else {
-            draft.added.put(name, Kind.OBJECT);
-            draft.targets.put(name, (String)type);
+        final boolean reference = !Attribute.TEXT.equals(type);
+        draft.added.put(name, reference);
+        if(reference) {
+            draft.targets.put(name, type);
         }
         focusAttribute = name;
         showForm(draft);
     }
 
     private void onRemoveAttribute(final Draft draft, final String attribute) {
-        if(!commitShown()) {
-            return;
-        }
+        commitForm();
         draft.values.remove(attribute);
         draft.added.remove(attribute);
         draft.targets.remove(attribute);
@@ -679,9 +527,10 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
     private void onMove(final boolean up) {
         final int[] indices = lObjects.getSelectedIndices();
-        if(indices.length==0 || !commitShown()) {
+        if(indices.length == 0) {
             return;
         }
+        commitForm();
         adjusting = true;
         try {
             if(up) {
@@ -801,30 +650,28 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
                     pForm.add(new JSeparator(), c);
                     c.gridwidth = 1;
                 }
-                final Kind kind = kind(draft, attribute);
+                final boolean reference = isReference(draft, attribute);
                 ++c.gridy;
                 c.gridx = 0;
                 c.weightx = 0;
                 c.fill = GridBagConstraints.NONE;
-                final String target = kind==Kind.OBJECT ? targetType(draft, attribute) : null;
+                final String target = reference ? targetType(draft, attribute) : null;
                 final JLabel label = new JLabel(attribute);
                 label.setToolTipText(defined!=null ? defined.describe() + ", from the type"
-                        : (target!=null ? "→ " + target : kind) + ", not in the type");
+                        : (target!=null ? "→ " + target : reference ? "Object" : "Text") + ", not in the type");
                 pForm.add(label, c);
                 c.gridx = 1;
                 c.weightx = 1;
                 c.fill = GridBagConstraints.HORIZONTAL;
-                final JComponent editor = createEditor(draft, attribute, kind, target);
+                final JComponent editor = reference ? createReferenceEditor(draft, attribute, target)
+                        : createTextEditor(draft, attribute);
                 pForm.add(editor, c);
                 fields.put(attribute, editor instanceof JPanel ? (JComponent)editor.getComponent(0) : editor);
                 if(attribute.equals(focusAttribute)) {
                     focus = fields.get(attribute);
                 }
-                if(editable && kind!=Kind.OBJECT) {
-                    final JButton btInk = new JButton("✒");
-                    btInk.setMargin(new Insets(1, 4, 1, 4));
-                    btInk.setFocusable(false); //the focus stays where the value is typed
-                    btInk.addActionListener(e -> onEditInk(draft, attribute));
+                if(editable && !reference) {
+                    final InkButton btInk = new InkButton(attribute, true, () -> onEditInk(draft, attribute));
                     inkButtons.put(attribute, btInk);
                     c.gridx = 2;
                     c.weightx = 0;
@@ -880,7 +727,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         area.set(draft.note);
         area.setEditable(editable);
         area.addDocumentListener(liveListener());
-        editors.add(strict -> draft.note = area.get());
+        editors.add(() -> draft.note = area.get());
         return area;
     }
 
@@ -899,69 +746,19 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         };
     }
 
-    /**
-     * @param targetType type of the objects a reference refers to, null
-     *        if unknown
-     */
-    private JComponent createEditor(final Draft draft, final String name,
-                                    final Kind kind, final String targetType) {
-        final Object value = draft.values.get(name);
-        switch(kind) {
-            case OBJECT:
-                return createReferenceEditor(draft, name, targetType);
-            case NUMBER: {
-                final NumberField nf = new NumberField((Long)value);
-                nf.setToolTipText("Whole number, empty if unknown");
-                nf.setEditable(editable);
-                nf.addFocusListener(inkFocus(draft, name));
-                nf.getDocument().addDocumentListener(liveListener());
-                editors.add(strict -> {
-                    try {
-                        draft.put(name, nf.get(name));
-                    } catch(final InvalidInputException ex) {
-                        if(strict) { //else incomplete
-                            throw ex;
-                        }
-                    }
-                });
-                return nf;
+    private JComponent createTextEditor(final Draft draft, final String name) {
+        final NullableTextField tf = new NullableTextField((String)draft.values.get(name), 12); //as wide as there is space
+        tf.setEditable(editable);
+        tf.addFocusListener(inkFocus(draft, name));
+        tf.getDocument().addDocumentListener(liveListener());
+        tf.addKeyListener(new KeyAdapter() { //null toggles aren't edits
+            @Override
+            public void keyReleased(final KeyEvent e) {
+                commitLive();
             }
-            case DATE: {
-                final NullableLocalDateField df = new NullableLocalDateField((LocalDate)value);
-                df.setToolTipText("dd.MM.yyyy, empty if unknown");
-                df.setEditable(editable);
-                df.addFocusListener(inkFocus(draft, name));
-                df.getDocument().addDocumentListener(liveListener());
-                final NullableLocalDateFormatter quiet = new NullableLocalDateFormatter();
-                editors.add(strict -> {
-                    if(strict) {
-                        draft.put(name, DateFields.get(df, name));
-                    } else {
-                        try { //don't touch the field while typing
-                            draft.put(name, quiet.stringToValue(df.getText()));
-                        } catch(final ParseException ex) {
-                            //incomplete
-                        }
-                    }
-                });
-                return df;
-            }
-            case TEXT:
-            default: {
-                final NullableTextField tf = new NullableTextField((String)value, 12); //as wide as there is space
-                tf.setEditable(editable);
-                tf.addFocusListener(inkFocus(draft, name));
-                tf.getDocument().addDocumentListener(liveListener());
-                tf.addKeyListener(new KeyAdapter() { //null toggles aren't edits
-                    @Override
-                    public void keyReleased(final KeyEvent e) {
-                        commitLive();
-                    }
-                });
-                editors.add(strict -> draft.put(name, tf.get()));
-                return tf;
-            }
-        }
+        });
+        editors.add(() -> draft.put(name, tf.get()));
+        return tf;
     }
 
     /**
@@ -975,7 +772,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
             final Object value = draft.values.get(name);
             final Draft target = value instanceof Reference ? draft(((Reference)value).getTarget()) : null;
             final JTextField tf = new JTextField(target!=null
-                    ? Describer.summary(schema, target.toInstance()) : String.valueOf(value));
+                    ? summary(target) : String.valueOf(value));
             tf.setEditable(false);
             tf.addFocusListener(inkFocus(draft, name));
             final JButton btGo = Buttons.small("→", "Go to the referenced object");
@@ -1007,18 +804,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
         final JComboBox<Object> combo = new JComboBox<>(model);
         combo.addFocusListener(inkFocus(draft, name));
-        combo.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(final JList<?> list,
-                    final Object value, final int index,
-                    final boolean isSelected, final boolean cellHasFocus) {
-                return super.getListCellRendererComponent(list,
-                        value instanceof Draft
-                        ? Describer.summary(schema, ((Draft)value).toInstance())
-                        : String.valueOf(value),
-                        index, isSelected, cellHasFocus);
-            }
-        });
+        combo.setRenderer(new TextRenderer<>(item -> item instanceof Draft ? summary((Draft)item) : String.valueOf(item)));
         final JButton btNew = Buttons.small("＋", "New " + (targetType!=null ? targetType : "object")
                 + " as " + name);
         btNew.addActionListener(e -> {
@@ -1076,7 +862,7 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
 
     @Override
     public Snippet get() throws InvalidInputException {
-        commitForm(true);
+        commitForm();
         for(final Draft draft : drafts) {
             for(final String attribute : draft.ink.keySet()) {
                 if(!draft.values.containsKey(attribute)) {
@@ -1138,7 +924,14 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         }
         inkDraft = draft;
         inkAttribute = attribute;
+        inkSelectionListener.run();
         inkChanged();
+    }
+
+    /** Ink elsewhere is selected instead. The listener isn't told. */
+    void deselectInk() {
+        inkDraft = null;
+        inkAttribute = null;
     }
 
     /** ✒: edits the value's ink. */
@@ -1147,40 +940,35 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
             return;
         }
         selectInk(draft, attribute);
-        final List<Ink> others = getAllInk();
-        others.remove(draft.ink.get(attribute));
-        inkEditing.edit(attribute + " of #" + draft.id + " " + draft.typeName, draft.ink.get(attribute), others,
-                ink -> {
-                    if(ink != null) {
-                        draft.ink.put(attribute, ink);
-                    } else {
-                        draft.ink.remove(attribute);
-                    }
-                    inkChanged();
-                });
+        inkEditing.edit(attribute + " of #" + draft.id + " " + draft.typeName, draft.ink.get(attribute),
+                (window, ink) -> true, ink -> {
+            if(ink != null) {
+                draft.ink.put(attribute, ink);
+            } else {
+                draft.ink.remove(attribute);
+            }
+            inkChanged();
+        });
         //back in this window, the value's field has the focus and its ink stays selected
-        final JComponent field = fields.get(attribute);
-        if(field!=null && draft==shown) {
-            field.requestFocusInWindow();
+        if(draft == shown) {
+            focus(attribute);
         }
     }
 
     private void inkChanged() {
-        for(final Map.Entry<String, JButton> entry : inkButtons.entrySet()) {
-            final String attribute = entry.getKey();
-            final JButton button = entry.getValue();
-            final boolean marked = shown!=null && shown.ink.containsKey(attribute);
-            button.setEnabled(inkEditing != null);
-            button.setForeground(marked ? InkLayer.COLOR : null);
-            button.setToolTipText(inkEditing == null ? "Ink can only be marked on an image"
-                    : "Mark the ink of " + attribute + " on the image" + (marked ? " (marked: blue)" : ""));
-        }
+        inkButtons.forEach((attribute, button) ->
+                button.showMarked(inkEditing != null, shown!=null && shown.ink.containsKey(attribute)));
         inkListener.run();
     }
 
     /** @param listener told when ink or the selected ink changes */
     void setInkListener(final Runnable listener) {
         inkListener = Objects.requireNonNull(listener);
+    }
+
+    /** @param listener told when ink here gets selected, before the ink listener */
+    void setInkSelectionListener(final Runnable listener) {
+        inkSelectionListener = Objects.requireNonNull(listener);
     }
 
     /** @return all ink marked, also of values being retyped */
@@ -1203,30 +991,98 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         return inkDraft!=null && inkAttribute!=null ? inkDraft.ink.get(inkAttribute) : null;
     }
 
-    /**
-     * Goes to the value whose ink is at the pixel of the image.
-     *
-     * @return whether there is ink
-     */
-    boolean selectInkAt(final int x, final int y) {
+    /** @return the objects and their attributes whose ink is at the pixel of the image */
+    private List<Map.Entry<Draft, String>> getInkAt(final int x, final int y) {
+        final List<Map.Entry<Draft, String>> there = new ArrayList<>();
         for(final Draft draft : drafts) {
-            for(final Map.Entry<String, Ink> entry : draft.ink.entrySet()) {
-                if(entry.getValue().contains(x, y)) {
-                    if(draft != shown) {
-                        select(draft);
-                    }
-                    if(draft == shown) { //else the form before is invalid
-                        selectInk(draft, entry.getKey());
-                        final JComponent field = fields.get(entry.getKey());
-                        if(field != null) {
-                            field.requestFocusInWindow();
-                        }
-                    }
-                    return true;
+            draft.ink.forEach((attribute, ink) -> {
+                if(ink.contains(x, y)) {
+                    there.add(new AbstractMap.SimpleEntry<>(draft, attribute));
                 }
+            });
+        }
+        return there;
+    }
+
+    /**
+     * Goes to the value whose ink is at the pixel of the image, to the next
+     * one if several share it and one of them is selected.
+     *
+     * @param again whether the first one follows the last one
+     * @return whether there is ink, of a next one
+     */
+    boolean selectInkAt(final int x, final int y, final boolean again) {
+        final List<Map.Entry<Draft, String>> there = getInkAt(x, y);
+        final int next = there.indexOf(new AbstractMap.SimpleEntry<>(inkDraft, inkAttribute)) + 1;
+        if(there.isEmpty() || next==there.size() && !again) {
+            return false;
+        }
+        final Draft draft = there.get(next % there.size()).getKey();
+        final String attribute = there.get(next % there.size()).getValue();
+        if(draft != shown) {
+            select(draft);
+        }
+        if(draft == shown) { //else the form before is invalid
+            selectInk(draft, attribute);
+            focus(attribute);
+        }
+        return true;
+    }
+
+    /**
+     * The value of the field used last takes the ink at the pixel of the
+     * image, marked for another one: a word may state several, e.g. the
+     * surname of a child and its father. An unknown value becomes the same too.
+     * Both have their own ink from then on.
+     *
+     * @param page the evidence itself, whose ink can be taken too
+     */
+    void takeInkAt(final int x, final int y, final Page page) {
+        final Draft draft = inkDraft;
+        final String attribute = inkAttribute;
+        if(inkEditing==null || draft==null || draft!=shown || !inkButtons.containsKey(attribute)) {
+            return; //nothing that could have ink
+        }
+        commitForm();
+        final List<Map.Entry<Draft, String>> there = getInkAt(x, y);
+        there.remove(new AbstractMap.SimpleEntry<>(draft, attribute));
+        if(!there.isEmpty()) {
+            final Draft other = there.get(0).getKey();
+            final String taken = there.get(0).getValue();
+            takeInk(draft, attribute, other.values.get(taken), other.ink.get(taken));
+            return;
+        }
+        for(final Map.Entry<String, Ink> entry : page.getInk().entrySet()) {
+            if(entry.getValue().contains(x, y)) {
+                takeInk(draft, attribute, page.getValues().get(entry.getKey()), entry.getValue());
+                return;
             }
         }
-        return false;
+    }
+
+    /** @param value the one the ink was marked for, null if it isn't known yet */
+    private void takeInk(final Draft draft, final String attribute, final Object value, final Ink ink) {
+        final Ink before = draft.ink.get(attribute);
+        if(before!=null && !before.equals(ink) && !Question.confirm(this, "Replace ink",
+                "Ink is marked already for " + attribute + " of #" + draft.id + " " + draft.typeName
+                + ".\nReplace it by the ink clicked?", "Replace")) {
+            return;
+        }
+        draft.ink.put(attribute, ink);
+        if(draft.values.get(attribute)==null && value instanceof String) {
+            ((NullableTextField)fields.get(attribute)).set((String)value);
+            commitLive();
+        }
+        inkChanged();
+        focus(attribute);
+    }
+
+    /** @param attribute of the object shown */
+    private void focus(final String attribute) {
+        final JComponent field = fields.get(attribute);
+        if(field != null) {
+            field.requestFocusInWindow();
+        }
     }
 
     /**

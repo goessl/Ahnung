@@ -1,6 +1,7 @@
 package ahnung.db;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.Objects;
 
 
@@ -20,13 +21,23 @@ public final class DatabaseFiles {
 
 
     private DatabaseFiles(final File folder, final String name) {
-        this.folder = folder.getAbsoluteFile();
+        this.folder = folder;
         this.name = name;
+    }
+
+    /** Several paths lead to a file: it has to be known that it's the same database. */
+    private static File canonical(final File file) {
+        try {
+            return file.getCanonicalFile();
+        } catch(final IOException ex) {
+            return file.getAbsoluteFile();
+        }
     }
 
     /** @param folder of the new database, its name is the database's */
     public static DatabaseFiles inNewFolder(final File folder) {
-        return new DatabaseFiles(folder, folder.getName());
+        final File canonical = canonical(folder);
+        return new DatabaseFiles(canonical, canonical.getName());
     }
 
     /**
@@ -35,7 +46,7 @@ public final class DatabaseFiles {
      */
     public static DatabaseFiles find(final File selected) {
         if(!selected.isDirectory()) {
-            final File file = selected.getAbsoluteFile();
+            final File file = canonical(selected);
             final DatabaseFiles found = new DatabaseFiles(file.getParentFile(), withoutEnding(file.getName()));
             return found.exist() ? found : null;
         }
@@ -45,7 +56,7 @@ public final class DatabaseFiles {
 
     /** Only the endings of a database are cut: "St. Georgen" has none. */
     static String withoutEnding(final String fileName) {
-        return fileName.replaceFirst("\\.(script|properties|data|log|lobs|backup|lck|tmp)$", "");
+        return fileName.replaceFirst("\\.(script|properties|data|log|lobs|backup|lck|tmp|guard)$", "");
     }
 
 

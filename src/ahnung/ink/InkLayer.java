@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -44,7 +45,7 @@ public class InkLayer extends Layer {
      * @param selected the selected value's, null if none
      */
     public void setInk(final Collection<Ink> ink, final Ink selected) {
-        this.ink = new ArrayList<>(ink);
+        this.ink = new ArrayList<>(new LinkedHashSet<>(ink)); //shared by several values it's drawn once
         this.selected = selected;
         images.keySet().retainAll(this.ink);
         selectedImages.keySet().retainAll(Collections.singleton(selected));

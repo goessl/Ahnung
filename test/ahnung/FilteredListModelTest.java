@@ -1,9 +1,9 @@
 package ahnung;
 
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.EvidenceFilter;
-import ahnung.schema.Schema;
-import ahnung.schema.SchemaException;
+import ahnung.evidence.Page;
 import betterswing.blobs.ImmutableFileBlob;
 import betterswing.collections.lists.ArrayListModel;
 import java.util.ArrayList;
@@ -57,12 +57,8 @@ public class FilteredListModelTest {
 
 
     @Test
-    public void filtersAndMapsIndices() {
+    public void filters() {
         assertEquals(Arrays.asList("a1", "a2", "a3"), shown());
-        assertEquals(2, filtered.toSourceIndex(1));
-        assertArrayEquals(new int[]{0, 4}, filtered.toSourceIndices(new int[]{0, 2}));
-        assertEquals(2, filtered.toShownIndex(4));
-        assertEquals(-1, filtered.toShownIndex(1));
     }
 
     @Test
@@ -81,8 +77,6 @@ public class FilteredListModelTest {
         source.remove(1);               //a1'
         assertEquals(Arrays.asList("+0-0", "-1-1"), events);
         assertEquals(Arrays.asList("a0", "a2'", "a3"), shown());
-        assertEquals(Arrays.asList(0, 1, 3), Arrays.asList(
-                filtered.toSourceIndex(0), filtered.toSourceIndex(1), filtered.toSourceIndex(2)));
 
         events.clear();
         source.clear();
@@ -102,12 +96,11 @@ public class FilteredListModelTest {
     }
 
     @Test
-    public void evidenceFilters() throws SchemaException {
-        final Schema schema = Schema.parse("type ChurchRecord { Text! parish, Text! page }", "");
+    public void evidenceFilters() {
         final ImmutableFileBlob file = new ImmutableFileBlob("e.png", new byte[0]);
-        final Evidence plain = new Evidence(file).withId("1");
-        final Evidence church = new Evidence(file).withId("2").withType("ChurchRecord",
-                Collections.singletonMap("parish", "St. Andrä")); //without page
+        final Page plain = new Page(file).withId("1");
+        final Page church = new Page(file).withId("2").withType("ChurchRecord",
+                Collections.singletonMap("parish", "St. Andrä"));
         final ArrayListModel<Evidence> evidence = new ArrayListModel<>(Arrays.asList(plain, church));
         final FilteredListModel<Evidence> shown = new FilteredListModel<>(evidence);
 
@@ -116,14 +109,30 @@ public class FilteredListModelTest {
         assertSame(church, shown.getElementAt(0));
         shown.setFilter(EvidenceFilter.withoutType());
         assertSame(plain, shown.getElementAt(0));
-        shown.setFilter(EvidenceFilter.incomplete(() -> schema));
-        assertSame(church, shown.getElementAt(0));
         shown.setFilter(EvidenceFilter.all());
         assertEquals(2, shown.getSize());
 
-        assertEquals(EvidenceFilter.incomplete(() -> schema), EvidenceFilter.incomplete(() -> null));
+        assertEquals(EvidenceFilter.ofType("A"), EvidenceFilter.ofType("A"));
         assertNotEquals(EvidenceFilter.ofType("A"), EvidenceFilter.ofType("B"));
         assertEquals("Without type", EvidenceFilter.withoutType().toString());
         assertTrue(EvidenceFilter.all().isAll());
+    }
+
+    @Test
+    public void documentsPassWithTheirPages() {
+        final Page plain = new Page(new ImmutableFileBlob("e.png", new byte[0]));
+        final Document book = new Document(Arrays.asList(plain, plain.withId("2").withType("ChurchRecord",
+                Collections.singletonMap("page", "12")))).withType("Book", Collections.singletonMap("title", "I"));
+        assertTrue(EvidenceFilter.ofType("Book").test(book));
+        assertTrue(EvidenceFilter.ofType("ChurchRecord").test(book));
+        assertFalse(EvidenceFilter.ofType("Letter").test(book));
+        assertFalse("its pages needn't have one", EvidenceFilter.withoutType().test(book));
+        assertTrue(EvidenceFilter.withoutType().test(book.withType(null, book.getValues())));
+
+        final List<Page> second = Collections.singletonList(book.getPages().get(1));
+        assertEquals(second, EvidenceFilter.ofType("ChurchRecord").getPages(book));
+        assertNull("the document itself", EvidenceFilter.ofType("Book").getPages(book));
+        assertNull(EvidenceFilter.withoutType().getPages(book));
+        assertNull(EvidenceFilter.all().getPages(book));
     }
 }

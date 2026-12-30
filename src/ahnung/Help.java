@@ -6,14 +6,14 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Window;
-import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import javax.swing.AbstractAction;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -35,7 +35,7 @@ public final class Help {
 
     /** Sections of the help page. */
     public enum Topic {
-        CONTENTS("contents"), ADDING("adding"), DESCRIBING("describing"), INK("ink"),
+        CONTENTS("contents"), DOCUMENTS("documents"), ADDING("adding"), DESCRIBING("describing"), INK("ink"),
         DECISIONS("decisions"), SCHEMA("schema");
 
         private final String anchor;
@@ -80,7 +80,7 @@ public final class Help {
      * @param parent where help was asked for
      */
     public static void show(final Component parent, final Topic topic) {
-        final Window owner = parent instanceof Window ? (Window)parent : SwingUtilities.getWindowAncestor(parent);
+        final Window owner = (Window)SwingUtilities.getRoot(parent);
         if(dialog==null || dialog.getOwner()!=owner || !dialog.isDisplayable()) {
             if(dialog != null) {
                 dialog.dispose();
@@ -96,6 +96,15 @@ public final class Help {
             });
             dialog = new JDialog(owner, "Help");
             dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+            dialog.addWindowListener(new WindowAdapter() {
+                @Override
+                public void windowClosed(final WindowEvent e) {
+                    if(e.getWindow() == dialog) { //else the window it was opened from would be kept, with its image
+                        dialog = null;
+                        page = null;
+                    }
+                }
+            });
             dialog.add(new JScrollPane(page));
             dialog.setSize(new Dimension(620, 640));
             dialog.setLocationRelativeTo(owner);
@@ -117,13 +126,7 @@ public final class Help {
 
     /** F1 anywhere in the window of the component shows the topic. */
     public static void install(final JComponent component, final Topic topic) {
-        component.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KEY, "help");
-        component.getActionMap().put("help", new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                show(component, topic);
-            }
-        });
+        component.registerKeyboardAction(e -> show(component, topic), KEY, JComponent.WHEN_IN_FOCUSED_WINDOW);
     }
 
     /**

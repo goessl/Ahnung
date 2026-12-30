@@ -15,13 +15,18 @@ import javax.swing.filechooser.FileFilter;
 /** Chooses the name of a new folder and where it's created. It doesn't create it. */
 public class NewFolderChooser extends HintChooser {
 
+    /** Ends the names of HSQLDB's own folders beside a database that is open. */
+    public static final String TEMPORARY = ".tmp";
+
+
+
     /** @param hint HTML */
     public NewFolderChooser(final String title, final String hint) {
         super(title, hint);
         setFileFilter(new FileFilter() {
             @Override
             public boolean accept(final File file) {
-                return file.isDirectory();
+                return file.isDirectory() && !file.getName().endsWith(TEMPORARY);
             }
 
             @Override

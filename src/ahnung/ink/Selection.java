@@ -48,7 +48,7 @@ public final class Selection {
      *
      * @param viewer Showing the image, gets the outline as an overlay.
      * @param history Receives the edits, e.g. an undo manager's {@code addEdit}.
-     * @param changed Signalled after every change, also by undo & redo.
+     * @param changed Signalled after every change, also by undo and redo.
      */
     public Selection(final LayeredImagePanel viewer, final Consumer<? super UndoableEdit> history,
             final Runnable changed) {

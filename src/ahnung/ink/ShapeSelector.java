@@ -36,7 +36,7 @@ public class ShapeSelector extends SelectionTool {
     private boolean moved;
     /** If Shift is held since the button was pressed, to add to the selection. */
     private boolean shiftAdds;
-    /** If width & height are kept the same. */
+    /** If width and height are kept the same. */
     private boolean square;
 
 

@@ -27,6 +27,23 @@
                 <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onOpen"/>
               </Events>
             </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miView">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Look at database&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="Closes this database and goes on with another one, without changing it"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onView"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miMode">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Only look at this database"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onMode"/>
+              </Events>
+            </MenuItem>
             <MenuItem class="javax.swing.JPopupMenu$Separator" name="sAdd">
             </MenuItem>
             <MenuItem class="javax.swing.JMenuItem" name="miAdd">
@@ -109,6 +126,26 @@
               </Properties>
               <Events>
                 <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onSeparate"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JPopupMenu$Separator" name="sCombine">
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miCombine">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Combine into document&#x2026;"/>
+                <Property name="toolTipText" type="java.lang.String" value="The selected pages belong together, e.g. those of a book"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onCombine"/>
+              </Events>
+            </MenuItem>
+            <MenuItem class="javax.swing.JMenuItem" name="miTakeOut">
+              <Properties>
+                <Property name="text" type="java.lang.String" value="Take out of document"/>
+                <Property name="toolTipText" type="java.lang.String" value="The selected pages are evidence on their own"/>
+              </Properties>
+              <Events>
+                <EventHandler event="actionPerformed" listener="java.awt.event.ActionListener" parameters="java.awt.event.ActionEvent" handler="onTakeOut"/>
               </Events>
             </MenuItem>
             <MenuItem class="javax.swing.JPopupMenu$Separator" name="sFind">
@@ -260,7 +297,7 @@
                 <Component class="javax.swing.JList" name="lEvidenceList">
                   <Properties>
                     <Property name="model" type="javax.swing.ListModel" editor="org.netbeans.modules.form.RADConnectionPropertyEditor">
-                      <Connection code="shownEvidence" type="code"/>
+                      <Connection code="evidenceRows" type="code"/>
                     </Property>
                   </Properties>
                   <AuxValues>

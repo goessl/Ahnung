@@ -91,7 +91,41 @@ public class SnippetTest {
         assertEquals(2, renumbered.getId());
         assertEquals("maybe Gratz", renumbered.getNote());
         assertNotEquals(place, place.withNote(null));
-        assertEquals("Graz", Describer.label(Schema.EMPTY, place));
+        assertEquals("Graz", Describer.label(Schema.EMPTY, place, id -> null));
+    }
+
+    /** An event has no texts of its own: it's described by its date and place. */
+    @Test
+    public void objectsWithoutTextsAreDescribedByWhatTheyReferTo() throws Exception {
+        final Schema schema = Schema.parse("type Event { Date timestamp, Address address, Person person }"
+                + " type Date { Text~ year, Text~ month } type Address { Text street } type Person { Text name, Event birth }");
+        final Map<String, Object> values = new LinkedHashMap<>();
+        values.put("address", new Reference(3));
+        values.put("timestamp", new Reference(2));
+        values.put("person", new Reference(4));
+        final Map<String, Object> date = new LinkedHashMap<>();
+        date.put("month", "7");
+        date.put("year", "1933");
+        final Snippet snippet = new Snippet(Arrays.asList(new Instance(1, "Event", values), new Instance(2, "Date", date),
+                new Instance(3, "Address", Collections.singletonMap("street", "Sturzgasse")),
+                new Instance(4, "Person", Collections.singletonMap("birth", new Reference(1)))));
+        assertEquals("in the order of the types", "#1 Event: 1933 7, Sturzgasse",
+                Describer.summary(schema, snippet.getInstance(1), snippet::getInstance));
+        assertEquals("not again itself", "1933 7, Sturzgasse",
+                Describer.label(schema, snippet.getInstance(4), snippet::getInstance));
+        assertEquals("#1 Event", Describer.summary(schema, snippet.getInstance(1), id -> null));
+    }
+
+    @Test
+    public void valuesAreTextsOrReferences() {
+        for(final Object value : new Object[]{12L, java.time.LocalDate.of(1820, 1, 2)}) {
+            try {
+                new Instance(1, "Person", Collections.singletonMap("age", value));
+                fail(value.toString());
+            } catch(final IllegalArgumentException expected) {
+                //only texts and references
+            }
+        }
     }
 
     @Test
@@ -115,10 +149,10 @@ public class SnippetTest {
 
     @Test
     public void evidenceDialogEditsItsNote() throws Exception {
-        final Evidence evidence = new Evidence("1", "scan", Image.NONE, null,
-                Collections.<String, Object>emptyMap(), "torn", Snippet.EMPTY);
+        final Page evidence = new Page("1", Image.NONE, null,
+                Collections.<String, String>emptyMap(), Snippet.EMPTY).withNote("torn");
         SwingUtilities.invokeAndWait(() -> {
-            final EvidencePanel panel = new EvidencePanel(Schema.EMPTY);
+            final PagePanel panel = new PagePanel(Schema.EMPTY);
             panel.set(evidence);
             try {
                 assertEquals(evidence, panel.get());

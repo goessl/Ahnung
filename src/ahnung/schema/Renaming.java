@@ -1,9 +1,10 @@
 package ahnung.schema;
 
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
 import ahnung.evidence.Snippet;
-import ahnung.ink.Ink;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -22,9 +23,6 @@ import java.util.Objects;
  * Immutable.
  */
 public final class Renaming {
-
-    public static final Renaming NONE = new Renaming(
-            Collections.<String, String>emptyMap(), Collections.<String, Map<String, String>>emptyMap());
 
     /** old type name to new one */
     private final Map<String, String> types;
@@ -96,13 +94,13 @@ public final class Renaming {
 
 
     /** @return the values with the attributes renamed, null if two get the same name */
-    private Map<String, Object> rename(final String type, final Map<String, Object> values) {
+    private <V> Map<String, V> rename(final String type, final Map<String, V> values) {
         final Map<String, String> renamed = attributes.get(type);
         if(renamed == null) {
             return values;
         }
-        final Map<String, Object> result = new LinkedHashMap<>();
-        for(final Map.Entry<String, Object> value : values.entrySet()) {
+        final Map<String, V> result = new LinkedHashMap<>();
+        for(final Map.Entry<String, V> value : values.entrySet()) {
             if(result.put(renamed.getOrDefault(value.getKey(), value.getKey()), value.getValue()) != null) {
                 return null;
             }
@@ -110,8 +108,17 @@ public final class Renaming {
         return result;
     }
 
+    /** @return the ink with the attributes renamed; if their values have unique names, so has the ink */
+    private <T> Map<String, T> renameInk(final String type, final Map<String, T> ink) {
+        final Map<String, T> result = new LinkedHashMap<>();
+        for(final Map.Entry<String, T> entry : ink.entrySet()) {
+            result.put(attribute(type, entry.getKey()), entry.getValue());
+        }
+        return result;
+    }
+
     /** @return whether something of what has the type and values is renamed */
-    private boolean affects(final String type, final Map<String, Object> values) {
+    private boolean affects(final String type, final Map<String, ?> values) {
         if(types.containsKey(type)) {
             return true;
         }
@@ -138,11 +145,8 @@ public final class Renaming {
         if(values == null) {
             throw new IllegalArgumentException("#" + instance.getId() + " would have an attribute twice");
         }
-        final Map<String, Ink> ink = new LinkedHashMap<>(); //values have unique names: so has ink
-        for(final Map.Entry<String, Ink> entry : instance.getInk().entrySet()) {
-            ink.put(attribute(instance.getType(), entry.getKey()), entry.getValue());
-        }
-        return new Instance(instance.getId(), type(instance.getType()), values, ink, instance.getNote());
+        return new Instance(instance.getId(), type(instance.getType()), values,
+                renameInk(instance.getType(), instance.getInk()), instance.getNote());
     }
 
     /**
@@ -161,38 +165,59 @@ public final class Renaming {
     }
 
     /**
-     * Renames the evidence's own type and values, not its objects.
+     * Renames the page's own type and values, not its objects.
      *
-     * @return the evidence renamed, the evidence itself if nothing is renamed
+     * @return the page renamed, the page itself if nothing is renamed
      * @throws IllegalArgumentException if two attributes would get the same name
      */
-    public Evidence applyToType(final Evidence evidence) throws IllegalArgumentException {
-        if(evidence.getType()==null || !affects(evidence.getType(), evidence.getValues())) {
-            return evidence;
-        }
-        final Map<String, Object> values = rename(evidence.getType(), evidence.getValues());
+    public Page applyToType(final Page page) throws IllegalArgumentException {
+        return affects(page) ? page.withType(type(page.getType()), renameValues(page))
+                .withInk(renameInk(page.getType(), page.getInk())) : page;
+    }
+
+    /**
+     * Renames the document's own type and values, not its pages.
+     *
+     * @return the document renamed, the document itself if nothing is renamed
+     * @throws IllegalArgumentException if two attributes would get the same name
+     */
+    public Document applyToType(final Document document) throws IllegalArgumentException {
+        return affects(document) ? document.withType(type(document.getType()), renameValues(document))
+                .withPageInk(renameInk(document.getType(), document.getPageInk())) : document;
+    }
+
+    private boolean affects(final Evidence evidence) {
+        return evidence.getType()!=null && affects(evidence.getType(), evidence.getValues());
+    }
+
+    private Map<String, String> renameValues(final Evidence evidence) throws IllegalArgumentException {
+        final Map<String, String> values = rename(evidence.getType(), evidence.getValues());
         if(values == null) {
             throw new IllegalArgumentException(evidence + " would have an attribute twice");
         }
-        return evidence.withType(type(evidence.getType()), values);
+        return values;
     }
 
     /** @return the number of objects with something renamed */
     public int countObjects(final List<Evidence> evidence) {
         int count = 0;
         for(final Evidence e : evidence) {
-            for(final Instance instance : e.getSnippet().getInstances()) {
-                count += affects(instance.getType(), instance.getValues()) ? 1 : 0;
+            for(final Page page : e.getPages()) {
+                for(final Instance instance : page.getSnippet().getInstances()) {
+                    count += affects(instance.getType(), instance.getValues()) ? 1 : 0;
+                }
             }
         }
         return count;
     }
 
-    /** @return the number of evidence with something of its type renamed */
+    /** @return the number of evidence, and pages of documents, with something of its type renamed */
     public int countEvidence(final List<Evidence> evidence) {
         int count = 0;
         for(final Evidence e : evidence) {
-            count += e.getType()!=null && affects(e.getType(), e.getValues()) ? 1 : 0;
+            for(final Evidence part : e.getParts()) {
+                count += affects(part) ? 1 : 0;
+            }
         }
         return count;
     }
@@ -204,9 +229,11 @@ public final class Renaming {
     public List<String> getObjectClashes(final List<Evidence> evidence) {
         final List<String> clashes = new ArrayList<>();
         for(final Evidence e : evidence) {
-            for(final Instance instance : e.getSnippet().getInstances()) {
-                if(rename(instance.getType(), instance.getValues()) == null) {
-                    clashes.add(e + ": #" + instance.getId() + " " + instance.getType());
+            for(final Page page : e.getPages()) {
+                for(final Instance instance : page.getSnippet().getInstances()) {
+                    if(rename(instance.getType(), instance.getValues()) == null) {
+                        clashes.add(e.nameOf(page) + ": #" + instance.getId() + " " + instance.getType());
+                    }
                 }
             }
         }
@@ -217,8 +244,10 @@ public final class Renaming {
     public List<String> getEvidenceClashes(final List<Evidence> evidence) {
         final List<String> clashes = new ArrayList<>();
         for(final Evidence e : evidence) {
-            if(e.getType()!=null && rename(e.getType(), e.getValues()) == null) {
-                clashes.add(e + ": " + e.getType());
+            for(final Evidence part : e.getParts()) {
+                if(part.getType()!=null && rename(part.getType(), part.getValues()) == null) {
+                    clashes.add(e.nameOf(part) + ": " + part.getType());
+                }
             }
         }
         return clashes;

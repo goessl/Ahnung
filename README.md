@@ -41,7 +41,9 @@ back to the document stating it, down to the ink on the paper.
 ![A document and what it states: the ink of the forename is red, that of the other values blue](doc/evidence.png)
 
 - **Mark the handwriting** stating a value, pixel by pixel. Click ink to get to
-  its value, or a value to see its ink.
+  its value, or a value to see its ink. A word can state several values, like the
+  surname of a child and its father. What a document says about itself, like its page
+  number, has ink too.
 - **Detect ink automatically**: select a word, and its ink is found by brightness
   or colour, even on stained paper.
 - **Correct it** like in an image editor, with lasso, wand, pen and eraser, and
@@ -61,9 +63,14 @@ back to the document stating it, down to the ink on the paper.
 ### From the archive to the report
 
 - **Add images**, or scans of church records straight from
-  [Matricula Online](https://data.matricula-online.eu).
+  [Matricula Online](https://data.matricula-online.eu): Ahnung puts them into the
+  document of their book, with its name, parish and signature.
+- **Collect pages in documents**, like those of a church book, or leave a
+  photograph on its own. Drag them into, out of and within documents.
 - **Use your own structure** of types and attributes, or one of the two for
   genealogy that come with Ahnung.
+- **Show it without risk**: open a database only to look at it, and nothing in it can
+  be changed by mistake.
 - **Export a complete report** to read in any browser, print or pass on: every
   value with its evidence, all documents, notes, decisions and open questions.
 
@@ -79,8 +86,9 @@ until you decide that it's him too. Then both religions are shown in red, each
 with its evidence.
 
 Objects of different documents are taken for the same if they have the same
-type, agree on at least one text, number or date, and nothing contradicts,
-neither in them nor in what they refer to. You define what identifies: agreeing
+type, agree on at least one text, and nothing contradicts, neither in them nor in
+what they refer to. What one of them doesn't state is no contradiction: born in
+1820 fits born on 2 January 1820. You define what identifies: agreeing
 on what many share, like a religion, says nothing, while two marriages of the
 same groom are one, unless their dates or brides differ.
 
@@ -104,24 +112,41 @@ Everything, images too, is stored in one folder, an [HSQLDB](https://hsqldb.org)
 database. To back it up, close Ahnung and copy the folder. The files aren't
 encrypted: keep sensitive ones on an encrypted drive.
 
+### Look around in the example
+
+The [latest release](https://github.com/goessl/Ahnung/releases/latest) also has
+`example.zip`, a database to explore: church books, a letter and a photograph of the
+Huber family, all invented. Unzip it, choose *Look at existing…*, and open a file in
+the folder `Huber family`. For example:
+
+- Unfold *Taufbuch* on the left and double click *Taufe 1820.jpg*: a baptism, what
+  it states, and the ink of every value.
+- *Review › Conflicts*: Paul Huber has two religions. Click him: the details below
+  the graph tell why he is one person nevertheless.
+- *Review › Possible matches*: is the witness Paul Hueber him too? Choose *File › Edit
+  this database*, and decide it.
+- *Firmung 1832.jpg* is still to be entered: try it yourself.
+
 ## Your own structure
 
 A **schema** defines the types of evidence and objects and their attributes. Edit
 it in the program, or as text. One for an investigation could start like this:
 
 ```
-evidence type Photo { Text! camera, Date taken }
-evidence type Statement { Text! witness, Date taken }
+evidence type Photo { Text camera, Text taken }
+evidence type Statement { Text witness, Text taken }
 
 type Person { Text name }
-type Vehicle { Text plate, Text~ colour, Number~ seats, Person owner }
+type Vehicle { Text plate, Text~ colour, Text~ seats, Person owner }
 type Sighting { Date date, Text place, Person person, Vehicle vehicle }
+type Date { Text~ year, Text~ month, Text~ day, Text~ hour }
 ```
 
-Values are `Text`, a whole `Number`, a `Date` or a reference to an object of a
-type. `!` marks what has to be entered, and `~` what doesn't identify: two cars
-aren't the same because both are red. References only identify if marked with
-`=`, like `Person= groom` of a marriage.
+Values are `Text` or a reference to an object of a type. A date is an object too:
+as exact as the evidence, from only a year to the hour. `~` marks what doesn't
+identify: two cars aren't the same because both are red. References only identify if
+marked with `=`, like `Person= groom` of a marriage. In the list, evidence is called by
+its `name`, or else by its `filename`.
 
 The folder [`schemas`](schemas) has two for genealogy: `genealogy.schema` with
 the few types most evidence needs, and `gramps.schema` with more detail, after
@@ -130,17 +155,14 @@ the data model of [Gramps](https://gramps-project.org).
 ## Roadmap
 
 - More kinds of evidence than images, e.g. PDFs
-- More types of values
-  - Partial values, e.g. text patterns (regular expressions) and time spans,
-    with overlaps and matches found automatically
-- Read-only mode: guests can look at everything without accidentally changing it
+- More partial values, e.g. text patterns (regular expressions) and time spans,
+  with overlaps and matches found automatically
 - Plugin system
   - Import from and export to other tools
 - Localisation
 - Splitting Ahnung into applications that can be used separately
   - Document database
-    - More ways to organise documents, e.g. several pages in a book and several
-      books in a collection
+    - More ways to organise documents, e.g. several books in a collection
   - Palaeography
     - Image correction
     - Glyph labelling
@@ -156,7 +178,12 @@ the data model of [Gramps](https://gramps-project.org).
 2. Open this project in NetBeans and build it; BetterSwing is built with it.
    This creates `dist/Ahnung.jar`, which needs `dist/lib`.
 3. For one jar with everything in it, run the Ant target `fatjar`. This
-   creates `dist/Ahnung-all.jar`.
+   creates `dist/Ahnung-all.jar`, and `dist/example.zip` with the example.
+
+The example is in the folder [`examples`](examples): editing it there changes its
+files, so only look at it, or edit a copy. [`doc/Example.java`](doc/Example.java) creates it, and
+[`doc/Sitemap.java`](doc/Sitemap.java) makes the pictures of this page from it; how
+to run them is at their top.
 
 | Package            | Content                                              |
 | ------------------ | ---------------------------------------------------- |

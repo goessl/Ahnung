@@ -3,7 +3,6 @@ package ahnung;
 import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
 import betterswing.editor.InvalidInputException;
-import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import javax.swing.JComponent;
@@ -23,12 +22,10 @@ public final class EditorFrame<T> extends ModalFrame {
 
 
     private <P extends JComponent & EditorComponent<T>> EditorFrame(
-            final Component parent, final String title, final P component) {
+            final Component parent, final String title, final P component, final boolean editable) {
         super(parent, title);
         this.component = component;
-        component.setEditable(true);
-        add(component, BorderLayout.CENTER);
-        EditorButtons.add(this, title, component, this::onOk);
+        EditorButtons.fill(this, title, component, editable, this::onOk);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         pack();
         setMinimumSize(new Dimension(Math.min(640, getWidth()), Math.min(480, getHeight())));
@@ -50,8 +47,14 @@ public final class EditorFrame<T> extends ModalFrame {
     /** @return what was entered in the component, empty if cancelled */
     public static <T, P extends JComponent & EditorComponent<T>> Confirmed<T>
         showEditFrame(final Component parent, final String title, final P component) {
-        final EditorFrame<T> frame = new EditorFrame<>(parent, title, component);
+        final EditorFrame<T> frame = new EditorFrame<>(parent, title, component, true);
         frame.showModal();
         return frame.value;
+    }
+
+    /** Shows what is in the component, it can't be changed. */
+    public static <T, P extends JComponent & EditorComponent<T>> void
+        showViewFrame(final Component parent, final String title, final P component) {
+        new EditorFrame<>(parent, title, component, false).showModal();
     }
 }

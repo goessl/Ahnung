@@ -24,11 +24,18 @@ import javax.swing.filechooser.FileFilter;
 
 
 /**
- * Asks at startup which database to work on: an existing or a new one. It's
- * then chosen in a file chooser that says what to do, as for another database
- * later.
+ * Asks at startup which database to work on: an existing one, to edit it or
+ * only to look at it, or a new one. It's then chosen in a file chooser that says
+ * what to do, as for another database later.
  */
 public final class DatabaseDialog extends JDialog {
+
+    /** What to do with a database. */
+    public enum Mode {
+        CREATE, EDIT,
+        /** only look at it: nothing can be changed */
+        VIEW
+    }
 
     /** Opens or creates the chosen database. */
     @FunctionalInterface
@@ -36,19 +43,30 @@ public final class DatabaseDialog extends JDialog {
         /**
          * @param parent for messages
          * @param files of the database
-         * @param create whether it's a new one
+         * @param mode what it's opened for
          * @return whether it's open now, else the user was told why
          */
-        boolean open(Component parent, DatabaseFiles files, boolean create);
+        boolean open(Component parent, DatabaseFiles files, Mode mode);
     }
 
     /** Chooses any file of a database, or its folder. */
     static class OpenChooser extends HintChooser {
-        OpenChooser() {
-            super("Open database", "A database is a <b>folder</b> with several files."
+        OpenChooser(final String title) {
+            super(title, "A database is a <b>folder</b> with several files."
                     + "<br>Open the folder of yours and select the file in it.");
             setFileSelectionMode(FILES_AND_DIRECTORIES);
-            setFileFilter(new Filter("Ahnung database", true));
+            setFileFilter(new FileFilter() { //of each database only one of its files
+                @Override
+                public boolean accept(final File file) {
+                    return file.isDirectory() ? !file.getName().endsWith(NewFolderChooser.TEMPORARY)
+                            : file.getName().endsWith(DatabaseFiles.ENDING);
+                }
+
+                @Override
+                public String getDescription() {
+                    return "Ahnung database";
+                }
+            });
         }
 
         @Override
@@ -69,7 +87,6 @@ public final class DatabaseDialog extends JDialog {
         CreateChooser() {
             super("Create database", "Enter a <b>name</b> for the new database, e.g. Huber family."
                     + "<br>A folder of this name is created here, with the files of the database in it.");
-            setFileFilter(new Filter("Folders", false));
         }
 
         @Override
@@ -90,28 +107,6 @@ public final class DatabaseDialog extends JDialog {
         }
     }
 
-    /** Shows folders, and of each database only one of its files. */
-    private static final class Filter extends FileFilter {
-        private final String description;
-        private final boolean databases;
-
-        Filter(final String description, final boolean databases) {
-            this.description = description;
-            this.databases = databases;
-        }
-
-        @Override
-        public boolean accept(final File file) {
-            return file.isDirectory() ? !file.getName().endsWith(".tmp") //HSQLDB's, while a database is open
-                    : databases && file.getName().endsWith(DatabaseFiles.ENDING);
-        }
-
-        @Override
-        public String getDescription() {
-            return description;
-        }
-    }
-
 
 
     private boolean opened = false;
@@ -124,10 +119,13 @@ public final class DatabaseDialog extends JDialog {
 
         final JButton btOpen = button("Open existing…", "Continue with a database you made before");
         btOpen.addActionListener(e -> close(open(this, opener)));
+        final JButton btView = button("Look at existing…", "Explore a database without changing anything");
+        btView.addActionListener(e -> close(view(this, opener)));
         final JButton btCreate = button("Create new…", "Start with an empty database");
         btCreate.addActionListener(e -> close(create(this, opener)));
         final JPanel pButtons = new JPanel(new GridLayout(0, 1, 0, 8));
         pButtons.add(btOpen);
+        pButtons.add(btView);
         pButtons.add(btCreate);
 
         final JPanel pMain = new JPanel(new BorderLayout(0, 12));
@@ -169,24 +167,37 @@ public final class DatabaseDialog extends JDialog {
     }
 
     private static boolean open(final Component parent, final Opener opener, final DatabaseFiles files,
-                                final boolean create) {
+                                final Mode mode) {
         parent.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
         try {
-            return opener.open(parent, files, create);
+            return opener.open(parent, files, mode);
         } finally {
             parent.setCursor(null);
         }
     }
 
+    private static boolean open(final Component parent, final Opener opener, final String title, final Mode mode) {
+        final JFileChooser chooser = new OpenChooser(title);
+        return chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION
+               && open(parent, opener, DatabaseFiles.find(chooser.getSelectedFile()), mode);
+    }
+
     /**
-     * Lets the user choose an existing database, and opens it.
+     * Lets the user choose an existing database, and opens it to edit it.
      *
      * @return whether it was opened, else cancelled or the user was told why
      */
     public static boolean open(final Component parent, final Opener opener) {
-        final JFileChooser chooser = new OpenChooser();
-        return chooser.showOpenDialog(parent) == JFileChooser.APPROVE_OPTION
-               && open(parent, opener, DatabaseFiles.find(chooser.getSelectedFile()), false);
+        return open(parent, opener, "Open database", Mode.EDIT);
+    }
+
+    /**
+     * Lets the user choose an existing database, and opens it only to look at it.
+     *
+     * @return whether it was opened, else cancelled or the user was told why
+     */
+    public static boolean view(final Component parent, final Opener opener) {
+        return open(parent, opener, "Look at database", Mode.VIEW);
     }
 
     /**
@@ -197,7 +208,7 @@ public final class DatabaseDialog extends JDialog {
     public static boolean create(final Component parent, final Opener opener) {
         final JFileChooser chooser = new CreateChooser();
         return chooser.showDialog(parent, "Create") == JFileChooser.APPROVE_OPTION
-               && open(parent, opener, DatabaseFiles.inNewFolder(chooser.getSelectedFile()), true);
+               && open(parent, opener, DatabaseFiles.inNewFolder(chooser.getSelectedFile()), Mode.CREATE);
     }
 
 

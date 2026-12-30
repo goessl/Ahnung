@@ -1,7 +1,6 @@
 package ahnung.graph;
 
-import ahnung.evidence.Describer;
-import ahnung.evidence.Evidence;
+import ahnung.evidence.Page;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -9,25 +8,24 @@ import java.util.List;
 
 
 /**
- * A value of an attribute of an {@link Entity} with the evidence stating it.
+ * A value of an attribute of an {@link Entity} with the pages stating it.
  */
 public final class StatedValue {
 
-    private final Object value;
+    private final String value;
     private final List<Member> members = new ArrayList<>();
-    private final List<Evidence> evidence = new ArrayList<>();
+    private final List<Page> pages = new ArrayList<>();
 
 
 
-    StatedValue(final Object value) {
+    StatedValue(final String value) {
         this.value = value;
     }
 
     void add(final Member member) {
         members.add(member);
-        final Evidence stating = member.getEvidence();
-        if(!evidence.contains(stating)) {
-            evidence.add(stating);
+        if(!pages.contains(member.getPage())) {
+            pages.add(member.getPage());
         }
     }
 
@@ -36,7 +34,7 @@ public final class StatedValue {
     /**
      * @return the value as written in the first evidence stating it
      */
-    public Object getValue() {
+    public String getValue() {
         return value;
     }
 
@@ -45,13 +43,13 @@ public final class StatedValue {
         return Collections.unmodifiableList(members);
     }
 
-    /** @return the evidence stating it, in evidence order */
-    public List<Evidence> getEvidence() {
-        return Collections.unmodifiableList(evidence);
+    /** @return the pages stating it, in evidence order */
+    public List<Page> getPages() {
+        return Collections.unmodifiableList(pages);
     }
 
     @Override
     public String toString() {
-        return Describer.formatValue(value);
+        return value;
     }
 }

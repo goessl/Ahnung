@@ -1,6 +1,9 @@
 package ahnung.schema;
 
+import ahnung.evidence.Describer;
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
+import ahnung.evidence.Page;
 import ahnung.evidence.Snippet;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,11 +62,16 @@ public final class SchemaChange {
     public List<Evidence> rename(final List<Evidence> evidence) throws IllegalArgumentException {
         final List<Evidence> result = new ArrayList<>();
         for(final Evidence e : evidence) {
-            final Evidence renamed = evidenceTypes.applyToType(e);
-            final Snippet snippet = objectTypes.apply(e.getSnippet());
-            result.add(snippet!=e.getSnippet() ? renamed.withSnippet(snippet) : renamed);
+            result.add(e instanceof Page ? rename((Page)e)
+                    : evidenceTypes.applyToType((Document)e).withPages(this::rename));
         }
         return result;
+    }
+
+    private Page rename(final Page page) throws IllegalArgumentException {
+        final Page renamed = evidenceTypes.applyToType(page);
+        final Snippet snippet = objectTypes.apply(page.getSnippet());
+        return snippet!=page.getSnippet() ? renamed.withSnippet(snippet) : renamed;
     }
 
     /**
@@ -78,7 +86,7 @@ public final class SchemaChange {
         }
         final int objectCount = objectTypes.countObjects(evidence);
         if(objectCount > 0) {
-            result.add("In " + objectCount + (objectCount==1 ? " object: " : " objects: ")
+            result.add("In " + Describer.count(objectCount, "object", "objects") + ": "
                     + String.join(", ", objectTypes.describe()));
         }
         return result;

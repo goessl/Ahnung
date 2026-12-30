@@ -3,14 +3,17 @@
 // To use it: Edit > Edit schema... > Import...
 //
 // What Gramps calls             is here
-//   Source, Citation, Repository  the evidence and its type
+//   Source, Repository            the evidence and its type, e.g. a MatriculaOnlineBook
+//   Citation                      the page of a document, e.g. of a MatriculaOnlineBook
 //   Family                        Marriage, and father and mother of a Person
 //   Place, "enclosed by"          Location, partOf
+//   Address                       Address
+//   Date                          Date, as exact as the evidence; Period if it isn't
 //   Event types and roles         attributes: birth, baptism, godfather, ...
 //
-// Objects agreeing on a text or date are taken for the same unless something
-// contradicts. What many share must not count for that, else people having
-// nothing else in common would be mixed up: gender and religion are marked ~,
+// Objects agreeing on a text are taken for the same unless something contradicts.
+// What many share must not count for that, else people having nothing else in
+// common would be mixed up: gender, religion and the parts of a date are marked ~,
 // agreeing on them says nothing. Other things many share are objects of their
 // own: a Trade, a Cause of death, a Kind of place, a Period like "about 1850".
 //
@@ -18,52 +21,76 @@
 // marriages of the same groom or bride are one, unless something contradicts.
 
 
-// ---- What evidence is. Attributes marked ! are required. ----
+// ---- What evidence is. Nothing has to be entered, leave out what isn't known. ----
 
-evidence type MatriculaOnline { Text! url }
+// A document is e.g. a MatriculaOnlineBook, a Census or a Letter; its pages are of the
+// type MatriculaOnlinePage, or Page if they are from elsewhere, with the page number
+// written on them. In the list each is called by its name, or by its filename if it
+// has none.
+evidence type MatriculaOnlineBook {
+    Text name,
+    Text parish,
+    Text signature,
+    Text repository,
+    Text url                // of the register
+}
+evidence type MatriculaOnlinePage { Text url, Text pagina }
+evidence type Page { Text pagina }
+
+// Evidence on its own, e.g. a single record without the book it's from.
 evidence type ChurchRecord {
-    Text! parish,
+    Text parish,
     Text book,
-    Text page,
+    Text pagina,
     Text entry,
     Text repository,
-    Text callNumber
+    Text signature
 }
 evidence type CivilRecord {
-    Text! office,
+    Text office,
     Text register,
     Text number,
-    Date issued,
+    Text issued,
     Text repository,
-    Text callNumber
+    Text signature
 }
 evidence type Census {
-    Text! place,
-    Date taken,
-    Text page,
+    Text place,
+    Text taken,
+    Text pagina,
     Text household,
     Text repository,
-    Text callNumber
+    Text signature
 }
-evidence type Gravestone { Text! cemetery, Text plot, Date seen }
-evidence type Letter { Text sender, Text recipient, Date written }
-evidence type Photograph { Text shows, Text photographer, Date taken }
-evidence type Newspaper { Text! title, Date published, Text page }
+evidence type Gravestone { Text cemetery, Text plot, Text seen }
+evidence type Letter { Text sender, Text recipient, Text written }
+evidence type Photograph { Text shows, Text photographer, Text taken }
+evidence type Newspaper { Text title, Text published, Text pagina }
 evidence type Book {
-    Text! title,
+    Text title,
     Text author,
     Text publisher,
     Text year,
-    Text page
+    Text pagina
 }
-evidence type Website { Text! url, Text title, Date visited }
-evidence type Interview { Text! informant, Text interviewer, Date held }
+evidence type Website { Text url, Text title, Text visited }
+evidence type Interview { Text informant, Text interviewer, Text held }
 
 
 // ---- What evidence states. ----
 
-// Any place, from a country to a house: each is part of the next larger one,
-// e.g. house 12, part of the village St. Andrae, part of the district Leibnitz.
+// As exact as the evidence: only the year, or up to the hour or minute. Write
+// numbers, also for the month: 1933 fits 1933 7 31, but not 1934.
+type Date {
+    Text~ year,
+    Text~ month,
+    Text~ day,
+    Text~ hour,
+    Text~ minute
+}
+
+// Any place with a name, from a country to a farm: each is part of the next larger
+// one, e.g. the village St. Andrae, part of the district Leibnitz.
 type Location {
     Text name,
     Text otherName,         // in another language or time, e.g. Marburg for Maribor
@@ -73,12 +100,20 @@ type Location {
     Text latitude,
     Text longitude
 }
-type Kind { Text name }     // e.g. house, village, district
+type Kind { Text name }     // e.g. farm, village, district
+
+type Address {
+    Text street,
+    Text~ number,
+    Text~ postalCode,
+    Text~ city
+}
 
 type Event {
     Date timestamp,
-    Period period,          // if the day isn't known
+    Period period,          // if it isn't exact, not even the year
     Location location,
+    Address address,
     Cause cause             // of a death
 }
 type Period { Text name }   // e.g. about 1820, before 1850
@@ -114,7 +149,7 @@ type Marriage {
 }
 
 // Where somebody lived; the event says when, e.g. the day of a census.
-type Residence { Person person, Location location, Event event }
+type Residence { Person person, Location location, Address address, Event event }
 
 // What somebody worked as; the event says when and where.
 type Occupation { Person person, Trade trade, Event event }

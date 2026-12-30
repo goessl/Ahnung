@@ -1,26 +1,31 @@
 package ahnung.db;
 
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Image;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
+import ahnung.evidence.PageInk;
 import ahnung.evidence.Reference;
 import ahnung.evidence.Snippet;
 import ahnung.graph.Decision;
 import ahnung.graph.InstanceKey;
 import ahnung.ink.Bitmap;
 import ahnung.ink.Ink;
+import ahnung.schema.Renaming;
 import ahnung.schema.Schema;
+import ahnung.schema.SchemaChange;
 import ahnung.schema.SchemaException;
 import ahnung.schema.SchemaMigration;
 import betterswing.blobs.ImmutableBlob;
 import betterswing.blobs.ImmutableFileBlob;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -34,6 +39,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import java.io.File;
+import static ahnung.evidence.Titles.named;
 import static org.junit.Assert.*;
 
 
@@ -48,23 +54,30 @@ public class AhnungDatabaseTest {
 
 
 
-    static Map<String, Object> values(final Object... pairs) {
-        final Map<String, Object> map = new LinkedHashMap<>();
+    /** @param <V> String for evidence, Object for objects: they have references too */
+    @SuppressWarnings("unchecked")
+    static <V> Map<String, V> values(final Object... pairs) {
+        final Map<String, V> map = new LinkedHashMap<>();
         for(int i=0; i<pairs.length; i+=2) {
-            map.put((String)pairs[i], pairs[i+1]);
+            map.put((String)pairs[i], (V)pairs[i+1]);
         }
         return map;
     }
 
-    /** Paul, born 01.01.2000 in Graz; objects deliberately not in id order. */
-    static Evidence certificate() {
-        return new Evidence(new ImmutableFileBlob("Geburtsurkunde.jpg", new byte[]{1, 2, 3}))
+    /** Paul, born 2000 in Graz; objects deliberately not in id order. */
+    static Page certificate() {
+        return new Page(new ImmutableFileBlob("Geburtsurkunde.jpg", new byte[]{1, 2, 3}))
                 .withSnippet(new Snippet(Arrays.asList(
                         new Instance(3, "Person", values("forename", "Paul", "surname", "Huber",
                                 "birth", new Reference(1))),
-                        new Instance(1, "Event", values("timestamp", LocalDate.of(2000, 1, 1),
+                        new Instance(1, "Event", values("timestamp", "2000",
                                 "location", new Reference(7))),
                         new Instance(7, "Location", values("name", "Graz")))));
+    }
+
+    /** @return evidence that is a page on its own */
+    private static Page page(final List<Evidence> evidence, final int index) {
+        return (Page)evidence.get(index);
     }
 
     private void execute(final String sql) throws SQLException {
@@ -101,7 +114,7 @@ public class AhnungDatabaseTest {
 
 
 
-    static Evidence churchRecord() {
+    static Page churchRecord() {
         return certificate().withType("ChurchRecord", values(
                 "page", "12", "repository", "Diözesanarchiv Graz", "parish", "St. Andrä"));
     }
@@ -109,8 +122,8 @@ public class AhnungDatabaseTest {
     /** Stores a schema with ChurchRecord evidence. */
     private void withChurchRecords() throws SQLException {
         try {
-            database.replaceSchema(Schema.parse("type ChurchRecord { Text! repository, Text! parish, "
-                    + "Text book, Text! page, Text entry }", "type Person { Text forename }"),
+            database.replaceSchema(Schema.parse("type ChurchRecord { Text repository, Text parish, "
+                    + "Text book, Text page, Text entry }", "type Person { Text forename }"),
                     Collections.<Evidence>emptyList(), Collections.<Evidence>emptyList(), NONE);
         } catch(final SchemaException ex) {
             throw new AssertionError(ex);
@@ -120,38 +133,38 @@ public class AhnungDatabaseTest {
     @Test
     public void typeAndValuesRoundTrip() throws SQLException {
         withChurchRecords();
-        final Evidence church = database.insert(churchRecord(), 0);
-        final Evidence plain = database.insert(certificate(), 1);
+        final Page church = database.insert(churchRecord(), 0);
+        final Page plain = database.insert(certificate(), 1);
         assertEquals("ChurchRecord", church.getType());
         assertEquals(churchRecord().getValues(), church.getValues());
         assertEquals(Arrays.asList(church, plain), database.load().getEvidence());
-        assertEquals(3, count("evidence_value"));
+        assertEquals("with the other's file name", 4, count("evidence_value"));
         assertEquals("in attribute order", Arrays.asList("repository", "parish", "page"), new ArrayList<>(
                 database.load().getEvidence().get(0).getValues().keySet()));
 
-        final Evidence changed = church.withType("ChurchRecord", values(
+        final Page changed = church.withType("ChurchRecord", values(
                 "repository", "Diözesanarchiv Graz", "parish", "St. Andrä", "page", "13", "entry", "4"));
         database.update(church, changed, NONE);
         assertEquals(changed, database.load().getEvidence().get(0));
-        assertEquals(4, count("evidence_value"));
+        assertEquals(5, count("evidence_value"));
 
-        final Evidence untyped = changed.withType(null, Collections.emptyMap());
+        final Page untyped = changed.withType(null, Collections.emptyMap());
         database.update(changed, untyped, NONE);
         assertNull(database.load().getEvidence().get(0).getType());
-        assertEquals(0, count("evidence_value"));
-        assertEquals("objects untouched", 3, database.load().getEvidence().get(0).getSnippet().size());
+        assertEquals(1, count("evidence_value"));
+        assertEquals("objects untouched", 3, page(database.load().getEvidence(), 0).getSnippet().size());
 
-        database.remove(Collections.singletonList(plain), Collections.singletonList(changed));
+        database.arrange(Arrays.asList(plain, changed), Collections.singletonList(changed));
         database.update(untyped, changed, NONE);
-        database.remove(Collections.singletonList(changed), Collections.<Evidence>emptyList());
+        database.arrange(Collections.singletonList(changed), Collections.<Evidence>emptyList());
         assertEquals("gone with their evidence", 0, count("evidence_value"));
     }
 
     @Test
-    public void datesAndSchemaChanges() throws SQLException, SchemaException {
+    public void schemaChanges() throws SQLException, SchemaException {
         withChurchRecords();
-        final Evidence church = database.insert(churchRecord(), 0);
-        final Schema schema = Schema.parse("type Letter { Text! sender, Date written }",
+        final Page church = database.insert(churchRecord(), 0);
+        final Schema schema = Schema.parse("type Letter { Text sender, Text written }",
                 "type Person { Text surname }");
         final List<Evidence> old = database.load().getEvidence();
         final List<Evidence> migrated = SchemaMigration.apply(schema, old);
@@ -159,21 +172,21 @@ public class AhnungDatabaseTest {
         database.replaceSchema(schema, old, migrated, NONE);
         assertEquals("its values stay", 3, count("evidence_value"));
 
-        final Evidence letter = database.insert(certificate().withType("Letter",
-                values("sender", "Maria", "written", LocalDate.of(1890, 5, 3))), 1);
+        final Page letter = database.insert(certificate().withType("Letter",
+                values("sender", "Maria", "written", "1890")), 1);
         final AhnungDatabase.Content content = database.load();
         assertEquals(schema, content.getSchema());
         assertEquals(Arrays.asList(church.withType(null, church.getValues()), letter), content.getEvidence());
-        assertEquals(LocalDate.of(1890, 5, 3), content.getEvidence().get(1).getValues().get("written"));
+        assertEquals("1890", content.getEvidence().get(1).getValues().get("written"));
         assertTrue(content.getWarnings().isEmpty());
     }
 
     @Test
     public void evidenceHasValuesItsTypeHasntGot() throws SQLException {
         withChurchRecords();
-        final Map<String, Object> own = new LinkedHashMap<>(churchRecord().getValues());
+        final Map<String, String> own = new LinkedHashMap<>(churchRecord().getValues());
         own.put("archive", "Graz");
-        final Evidence stored = database.insert(churchRecord().withType("ChurchRecord", own), 0);
+        final Page stored = database.insert(churchRecord().withType("ChurchRecord", own), 0);
         AhnungDatabase.Content content = database.load();
         assertEquals(stored, content.getEvidence().get(0));
         assertEquals("its own after the type's", Arrays.asList("repository", "parish", "page", "archive"),
@@ -186,7 +199,7 @@ public class AhnungDatabaseTest {
         assertEquals(own, content.getEvidence().get(0).getValues());
         assertEquals(content.getWarnings().toString(), 1, content.getWarnings().size());
 
-        final Evidence untyped = stored.withType(null, values("note", "torn"));
+        final Page untyped = stored.withType(null, values("note", "torn"));
         database.update(stored, untyped, NONE);
         content = database.load();
         assertEquals("without a type too", untyped, content.getEvidence().get(0));
@@ -196,41 +209,37 @@ public class AhnungDatabaseTest {
 
     @Test
     public void itsOwnValuesHaveAnOrder() throws SQLException {
-        final Map<String, Object> own = values("signature", "7", "archive", "Graz", "note", "torn",
+        final Map<String, String> own = values("signature", "7", "archive", "Graz", "note", "torn",
                 "condition", "good", "photographer", "Maria", "volume", "2");
         database.insert(certificate().withType(null, own), 0);
-        assertEquals("not a random one", new ArrayList<>(new java.util.TreeSet<>(own.keySet())),
+        final Page stored = (Page)database.load().getEvidence().get(0);
+        assertEquals("as entered", new ArrayList<>(own.keySet()), new ArrayList<>(stored.getValues().keySet()));
+        own.remove("archive");
+        own.put("archive", "Wien");
+        database.update(stored, stored.withType(null, own), NONE);
+        assertEquals("now the last one", new ArrayList<>(own.keySet()),
                 new ArrayList<>(database.load().getEvidence().get(0).getValues().keySet()));
     }
 
+    /** Databases of older versions have numbers and dates: they mustn't be missing without a word. */
     @Test
-    public void earlyDatesAreStoredAsEntered() throws SQLException {
-        for(final LocalDate date : Arrays.asList(LocalDate.of(1000, 2, 28), LocalDate.of(1580, 3, 5),
-                LocalDate.of(1582, 10, 4), LocalDate.of(1582, 10, 15), LocalDate.of(1820, 1, 2))) {
-            final Evidence stored = database.insert(certificate().withType(null, values("written", date))
-                    .withSnippet(new Snippet(Collections.singletonList(
-                            new Instance(1, "Event", values("timestamp", date))))), 0);
-            final Evidence loaded = database.load().getEvidence().get(0);
-            assertEquals(date, loaded.getValues().get("written"));
-            assertEquals(date, loaded.getSnippet().getInstance(1).get("timestamp"));
-            database.remove(Collections.singletonList(stored), Collections.<Evidence>emptyList());
+    public void valuesThatAreNoTextAreAnError() throws SQLException {
+        database.insert(certificate().withType(null, values("page", "12")), 0);
+        execute("ALTER TABLE evidence_value ALTER COLUMN text_value SET NULL");
+        execute("UPDATE evidence_value SET text_value = NULL");
+        try {
+            database.load();
+            fail("a value without text");
+        } catch(final SQLException ex) {
+            assertTrue(ex.getMessage(), ex.getMessage().contains("page of evidence"));
         }
     }
 
     @Test
-    public void numbersAreStoredAsEntered() throws SQLException {
-        for(final long number : new long[]{Long.MIN_VALUE, -1, 0, 1820, Long.MAX_VALUE}) {
-            final Evidence stored = database.insert(certificate().withType(null, values("page", number, "book", "7"))
-                    .withSnippet(new Snippet(Arrays.asList(
-                            new Instance(1, "Person", values("name", "12", "age", number, "house", new Reference(2))),
-                            new Instance(2, "House", values("number", number))))), 0);
-            final Evidence loaded = database.load().getEvidence().get(0);
-            assertEquals(stored, loaded);
-            assertEquals(number, loaded.getValues().get("page"));
-            assertEquals(number, loaded.getSnippet().getInstance(1).get("age"));
-            assertEquals("text stays text", "12", loaded.getSnippet().getInstance(1).get("name"));
-            database.remove(Collections.singletonList(stored), Collections.<Evidence>emptyList());
-        }
+    public void databasesOfOlderVersionsAreRefused() throws SQLException {
+        database.insert(certificate(), 0);
+        execute("ALTER TABLE evidence_value DROP COLUMN ordinal");
+        assertLoadFails("The database is from an older version of Ahnung.");
     }
 
     @Test
@@ -245,10 +254,10 @@ public class AhnungDatabaseTest {
 
     @Test
     public void reopeningKeepsEverything() throws SQLException, IOException {
-        final Evidence stored = database.insert(certificate(), 0);
+        final Page stored = database.insert(certificate(), 0);
         final AhnungDatabase again = new AhnungDatabase(connection, "again");
         assertEquals(1, count("ahnung_schema"));
-        final Evidence loaded = again.load().getEvidence().get(0);
+        final Page loaded = page(again.load().getEvidence(), 0);
         //images of another store are other images, with the same bytes
         assertEquals(stored.withImage(Image.NONE), loaded.withImage(Image.NONE));
         assertEquals(stored.getImage().read(), loaded.getImage().read());
@@ -256,30 +265,31 @@ public class AhnungDatabaseTest {
 
     @Test
     public void roundTrip() throws SQLException, IOException {
-        final Evidence certificate = certificate();
-        final Evidence first = database.insert(certificate, 0);
+        final Page certificate = certificate();
+        final Page first = database.insert(certificate, 0);
         assertNotEquals(certificate.getId(), first.getId());
-        assertEquals(certificate.getName(), first.getName());
+        assertEquals(certificate.getValues(), first.getValues());
         assertTrue("read when needed", first.getImage().isStored());
         assertEquals(certificate.getImage().read(), first.getImage().read());
         assertEquals(certificate.getSnippet(), first.getSnippet());
-        final Evidence unnamed = database.insert(new Evidence(new ImmutableFileBlob()), 1);
+        final Page unnamed = database.insert(new Page(new ImmutableFileBlob()), 1);
         assertNotEquals(first.getId(), unnamed.getId());
 
         final AhnungDatabase.Content content = database.load();
         assertEquals(Arrays.asList(first, unnamed), content.getEvidence());
         assertTrue(content.getWarnings().isEmpty());
         //object order is the stored one, not the id order
-        assertEquals(3, content.getEvidence().get(0).getSnippet().getInstances().get(0).getId());
+        assertEquals(3, page(content.getEvidence(), 0).getSnippet().getInstances().get(0).getId());
     }
 
     @Test
     public void tablesArePlainSql() throws SQLException {
-        final Evidence stored = database.insert(certificate(), 0);
+        final Page stored = database.insert(certificate(), 0);
         try(final Statement statement = connection.createStatement();
             final ResultSet result = statement.executeQuery(
-                    "SELECT e.name, i.id, i.type_name, v.attribute, v.text_value, v.date_value, v.reference"
-                  + " FROM evidence e JOIN instance i ON i.evidence = e.id"
+                    "SELECT n.text_value, i.id, i.type_name, v.attribute, v.text_value, v.reference"
+                  + " FROM evidence e JOIN evidence_value n ON n.evidence = e.id AND n.attribute = 'filename'"
+                  + " JOIN instance i ON i.evidence = e.id"
                   + " JOIN instance_value v ON v.evidence = i.evidence AND v.instance = i.id"
                   + " WHERE e.id = " + stored.getId()
                   + " ORDER BY i.ordinal, v.attribute")) {
@@ -287,32 +297,31 @@ public class AhnungDatabaseTest {
             while(result.next()) {
                 rows.append(result.getString(1)).append(" #").append(result.getInt(2)).append(' ')
                     .append(result.getString(3)).append('.').append(result.getString(4)).append('=')
-                    .append(result.getString(5)).append('|').append(result.getDate(6)).append('|')
-                    .append(result.getObject(7)).append('\n');
+                    .append(result.getString(5)).append('|').append(result.getObject(6)).append('\n');
             }
-            assertEquals("Geburtsurkunde.jpg #3 Person.birth=null|null|1\n"
-                       + "Geburtsurkunde.jpg #3 Person.forename=Paul|null|null\n"
-                       + "Geburtsurkunde.jpg #3 Person.surname=Huber|null|null\n"
-                       + "Geburtsurkunde.jpg #1 Event.location=null|null|7\n"
-                       + "Geburtsurkunde.jpg #1 Event.timestamp=null|2000-01-01|null\n"
-                       + "Geburtsurkunde.jpg #7 Location.name=Graz|null|null\n", rows.toString());
+            assertEquals("Geburtsurkunde.jpg #3 Person.birth=null|1\n"
+                       + "Geburtsurkunde.jpg #3 Person.forename=Paul|null\n"
+                       + "Geburtsurkunde.jpg #3 Person.surname=Huber|null\n"
+                       + "Geburtsurkunde.jpg #1 Event.location=null|7\n"
+                       + "Geburtsurkunde.jpg #1 Event.timestamp=2000|null\n"
+                       + "Geburtsurkunde.jpg #7 Location.name=Graz|null\n", rows.toString());
         }
     }
 
     @Test
     public void updateWritesOnlyChanges() throws SQLException, IOException {
-        final Evidence stored = database.insert(certificate(), 0);
+        final Page stored = database.insert(certificate(), 0);
         //the image column is never read for a rename
-        final Evidence renamed = stored.withName("renamed.jpg");
+        final Page renamed = named(stored, "renamed.jpg");
         assertSame(renamed, database.update(stored, renamed, NONE));
         assertEquals(Collections.singletonList(renamed), database.load().getEvidence());
 
         final ImmutableBlob nine = new ImmutableBlob(new byte[]{9});
-        final Evidence reimaged = database.update(renamed,
-                renamed.withName("new.png").withImage(Image.of(nine)), NONE);
+        final Page reimaged = database.update(renamed,
+                named(renamed, "new.png").withImage(Image.of(nine)), NONE);
         assertTrue("read when needed", reimaged.getImage().isStored());
         assertEquals(nine, reimaged.getImage().read());
-        final Evidence redescribed = reimaged.withSnippet(new Snippet(Collections.singletonList(
+        final Page redescribed = reimaged.withSnippet(new Snippet(Collections.singletonList(
                 new Instance(1, "Location", values("name", "Wien")))));
         database.update(reimaged, redescribed, NONE);
         assertEquals(Collections.singletonList(redescribed), database.load().getEvidence());
@@ -322,8 +331,8 @@ public class AhnungDatabaseTest {
 
     @Test
     public void failedUpdateChangesNothing() throws SQLException {
-        final Evidence stored = database.insert(certificate(), 0);
-        final Evidence dangling = stored.withSnippet(new Snippet(Collections.singletonList(
+        final Page stored = database.insert(certificate(), 0);
+        final Page dangling = stored.withSnippet(new Snippet(Collections.singletonList(
                 new Instance(1, "Event", values("location", new Reference(99))))));
         try {
             database.update(stored, dangling, NONE);
@@ -337,10 +346,10 @@ public class AhnungDatabaseTest {
 
     @Test
     public void removeCascadesAndKeepsOrder() throws SQLException {
-        final Evidence a = database.insert(certificate(), 0);
-        final Evidence b = database.insert(certificate(), 1);
-        final Evidence c = database.insert(certificate(), 2);
-        database.remove(Collections.singletonList(b), Arrays.asList(a, c));
+        final Page a = database.insert(certificate(), 0);
+        final Page b = database.insert(certificate(), 1);
+        final Page c = database.insert(certificate(), 2);
+        database.arrange(Arrays.asList(a, b, c), Arrays.asList(a, c));
         assertEquals(Arrays.asList(a, c), database.load().getEvidence());
         assertEquals(6, count("instance"));
         assertEquals(12, count("instance_value"));
@@ -348,17 +357,17 @@ public class AhnungDatabaseTest {
 
     @Test
     public void reorder() throws SQLException {
-        final Evidence a = database.insert(certificate(), 0);
-        final Evidence b = database.insert(new Evidence(new ImmutableFileBlob("b", new byte[0])), 1);
-        database.reorder(Arrays.asList(b, a));
+        final Page a = database.insert(certificate(), 0);
+        final Page b = database.insert(new Page(new ImmutableFileBlob("b", new byte[0])), 1);
+        database.arrange(Arrays.asList(a, b), Arrays.asList(b, a));
         assertEquals(Arrays.asList(b, a), database.load().getEvidence());
     }
 
     @Test
     public void replaceSchemaDropsWhatDoesntFit() throws SQLException, SchemaException {
-        final Evidence stored = database.insert(certificate(), 0);
+        final Page stored = database.insert(certificate(), 0);
         final Schema schema = Schema.parse("type Person { Text forename }");
-        final Evidence migrated = stored.withSnippet(new Snippet(Collections.singletonList(
+        final Page migrated = stored.withSnippet(new Snippet(Collections.singletonList(
                 new Instance(3, "Person", values("forename", "Paul")))));
         database.replaceSchema(schema, Collections.singletonList(stored),
                 Collections.singletonList(migrated), NONE);
@@ -370,27 +379,21 @@ public class AhnungDatabaseTest {
 
     @Test
     public void constraintsKeepValuesSound() throws SQLException {
-        final Evidence stored = database.insert(certificate(), 0);
+        final Page stored = database.insert(certificate(), 0);
         final String value = "INSERT INTO instance_value"
-                + " (evidence, instance, attribute, ordinal, text_value, number_value, date_value, reference) VALUES (";
+                + " (evidence, instance, attribute, ordinal, text_value, reference) VALUES (";
         final List<String> invalid = Arrays.asList(
                 //two values at once
-                value + stored.getId() + ", 7, 'x', 0, 'a', NULL, DATE '2000-01-01', NULL)",
-                value + stored.getId() + ", 7, 'x', 0, 'a', 1, NULL, NULL)",
-                value + stored.getId() + ", 7, 'x', 0, NULL, 1, DATE '2000-01-01', NULL)",
-                value + stored.getId() + ", 7, 'x', 0, NULL, 1, NULL, 7)",
+                value + stored.getId() + ", 7, 'x', 0, 'a', 7)",
                 //no value
-                value + stored.getId() + ", 7, 'x', 0, NULL, NULL, NULL, NULL)",
+                value + stored.getId() + ", 7, 'x', 0, NULL, NULL)",
                 //reference into another evidence's objects
-                value + stored.getId() + ", 7, 'x', 0, NULL, NULL, NULL, 2)",
+                value + stored.getId() + ", 7, 'x', 0, NULL, 2)",
                 //second schema row
                 "INSERT INTO ahnung_schema VALUES (1, '', 'type X { }')",
-                //evidence value of no evidence, with two values, without value
-                "INSERT INTO evidence_value VALUES (999, 'page', '1', NULL, NULL)",
-                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', '1', NULL, DATE '2000-01-01')",
-                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', '1', 1, NULL)",
-                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', NULL, 1, DATE '2000-01-01')",
-                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', NULL, NULL, NULL)");
+                //evidence value of no evidence, without value
+                "INSERT INTO evidence_value VALUES (999, 'page', 0, '1')",
+                "INSERT INTO evidence_value VALUES (" + stored.getId() + ", 'page', 0, NULL)");
         for(final String sql : invalid) {
             try {
                 execute(sql);
@@ -403,13 +406,13 @@ public class AhnungDatabaseTest {
 
     @Test
     public void objectsOfAnyTypeWithAnyAttributes() throws SQLException {
-        final Evidence stored = database.insert(certificate(), 0);
+        final Page stored = database.insert(certificate(), 0);
         execute("INSERT INTO instance (evidence, id, ordinal, type_name) VALUES (" + stored.getId() + ", 8, 3, 'Dragon')");
         execute("INSERT INTO instance_value (evidence, instance, attribute, ordinal, text_value) VALUES ("
                 + stored.getId() + ", 7, 'population', 1, '300000')");
         final AhnungDatabase.Content content = database.load();
         assertTrue(content.getWarnings().toString(), content.getWarnings().isEmpty());
-        final Snippet snippet = content.getEvidence().get(0).getSnippet();
+        final Snippet snippet = page(content.getEvidence(), 0).getSnippet();
         assertEquals("Dragon", snippet.getInstance(8).getType());
         assertEquals("300000", snippet.getInstance(7).get("population"));
         assertEquals("Graz", snippet.getInstance(7).get("name"));
@@ -418,11 +421,11 @@ public class AhnungDatabaseTest {
     @Test
     public void attributesKeepTheirOrder() throws SQLException {
         final Map<String, Object> values = values("zodiac", "Leo", "forename", "Paul",
-                "baptism", LocalDate.of(1850, 3, 2), "alias", "Pauli");
-        final Evidence stored = database.insert(new Evidence(new ImmutableFileBlob("o", new byte[0]))
+                "baptism", "1850", "alias", "Pauli");
+        final Page stored = database.insert(new Page(new ImmutableFileBlob("o", new byte[0]))
                 .withSnippet(new Snippet(Collections.singletonList(new Instance(1, "Person", values)))), 0);
-        assertEquals(new ArrayList<>(values.keySet()), new ArrayList<>(database.load().getEvidence()
-                .get(0).getSnippet().getInstance(1).getValues().keySet()));
+        assertEquals(new ArrayList<>(values.keySet()), new ArrayList<>(page(database.load().getEvidence(), 0)
+                .getSnippet().getInstance(1).getValues().keySet()));
         assertEquals(stored, database.load().getEvidence().get(0));
     }
 
@@ -440,15 +443,15 @@ public class AhnungDatabaseTest {
         }
     }
 
-    private static Decision decision(final Decision.Kind kind, final Evidence a, final int ia,
-                                     final Evidence b, final int ib) {
+    private static Decision decision(final Decision.Kind kind, final Page a, final int ia,
+                                     final Page b, final int ib) {
         return new Decision(kind, new InstanceKey(a.getId(), ia), new InstanceKey(b.getId(), ib));
     }
 
     @Test
     public void decisionsRoundTrip() throws SQLException {
-        final Evidence a = database.insert(certificate(), 0);
-        final Evidence b = database.insert(certificate(), 1);
+        final Page a = database.insert(certificate(), 0);
+        final Page b = database.insert(certificate(), 1);
         final Decision same = decision(Decision.Kind.SAME, a, 3, b, 3);
         final Decision distinct = decision(Decision.Kind.DISTINCT, a, 7, b, 7);
         database.changeDecisions(NONE, Arrays.asList(same, distinct));
@@ -468,8 +471,8 @@ public class AhnungDatabaseTest {
 
     @Test
     public void decisionsNeedTheirObjects() throws SQLException {
-        final Evidence a = database.insert(certificate(), 0);
-        final Evidence b = database.insert(certificate(), 1);
+        final Page a = database.insert(certificate(), 0);
+        final Page b = database.insert(certificate(), 1);
         final List<Decision> invalid = Arrays.asList(
                 decision(Decision.Kind.SAME, a, 3, b, 99), //no such object
                 decision(Decision.Kind.SAME, a, 3, b, 3)); //fine, but rolled back with the first
@@ -494,42 +497,42 @@ public class AhnungDatabaseTest {
 
     @Test
     public void decisionsGoWithTheirObjects() throws SQLException {
-        final Evidence a = database.insert(certificate(), 0);
-        final Evidence b = database.insert(certificate(), 1);
-        final Evidence c = database.insert(certificate(), 2);
+        final Page a = database.insert(certificate(), 0);
+        final Page b = database.insert(certificate(), 1);
+        final Page c = database.insert(certificate(), 2);
         final Decision ab = decision(Decision.Kind.SAME, a, 3, b, 3);
         final Decision bc = decision(Decision.Kind.DISTINCT, b, 1, c, 1);
         final Decision ac = decision(Decision.Kind.SAME, a, 7, c, 7);
         database.changeDecisions(NONE, Arrays.asList(ab, bc, ac));
 
         //editing b without telling about its decisions loses them...
-        final Evidence b2 = b.withSnippet(b.getSnippet().renumbered());
+        final Page b2 = b.withSnippet(b.getSnippet().renumbered());
         database.update(b, b2, NONE);
         assertEquals(Collections.singletonList(ac), database.load().getDecisions());
         //...the caller passes them, following the new ids (#3 -> #1, #1 -> #2)
         database.changeDecisions(NONE, Arrays.asList(
                 decision(Decision.Kind.SAME, a, 3, b2, 1), decision(Decision.Kind.DISTINCT, b2, 2, c, 1)));
-        final Evidence b3 = b2.withName("renamed");
+        final Page b3 = named(b2, "renamed");
         database.update(b2, b3, NONE); //objects unchanged: decisions untouched
         assertEquals(3, count("decision"));
-        final Evidence b4 = b3.withSnippet(new Snippet(Arrays.asList( //the location removed
+        final Page b4 = b3.withSnippet(new Snippet(Arrays.asList( //the location removed
                 b3.getSnippet().getInstances().get(0),
-                new Instance(2, "Event", values("timestamp", LocalDate.of(2000, 1, 1))))));
+                new Instance(2, "Event", values("timestamp", "2000")))));
         final List<Decision> after = Arrays.asList(ac, decision(Decision.Kind.SAME, a, 3, b4, 1),
                 decision(Decision.Kind.DISTINCT, b4, 2, c, 1));
         database.update(b3, b4, after);
         assertEquals(new java.util.HashSet<>(after), new java.util.HashSet<>(database.load().getDecisions()));
 
         //removing evidence takes its decisions along
-        database.remove(Collections.singletonList(c), Arrays.asList(a, b4));
+        database.arrange(Arrays.asList(a, b4, c), Arrays.asList(a, b4));
         assertEquals(Collections.singletonList(decision(Decision.Kind.SAME, a, 3, b4, 1)),
                 database.load().getDecisions());
     }
 
     @Test
     public void schemaChangeKeepsDecisionsOfKeptObjects() throws SQLException, SchemaException {
-        final Evidence a = database.insert(certificate(), 0);
-        final Evidence b = database.insert(certificate(), 1);
+        final Page a = database.insert(certificate(), 0);
+        final Page b = database.insert(certificate(), 1);
         final Decision persons = decision(Decision.Kind.SAME, a, 3, b, 3);
         final Decision locations = decision(Decision.Kind.DISTINCT, a, 7, b, 7);
         database.changeDecisions(NONE, Arrays.asList(persons, locations));
@@ -544,8 +547,8 @@ public class AhnungDatabaseTest {
 
     @Test
     public void decisionsAboutObjectsOfAnyType() throws SQLException {
-        final Evidence a = database.insert(certificate(), 0);
-        final Evidence b = database.insert(certificate(), 1);
+        final Page a = database.insert(certificate(), 0);
+        final Page b = database.insert(certificate(), 1);
         execute("INSERT INTO instance (evidence, id, ordinal, type_name) VALUES (" + a.getId() + ", 8, 3, 'Dragon')");
         execute("INSERT INTO instance (evidence, id, ordinal, type_name) VALUES (" + b.getId() + ", 8, 3, 'Dragon')");
         execute("INSERT INTO decision VALUES ('same', " + a.getId() + ", 8, " + b.getId() + ", 8, NULL)");
@@ -575,7 +578,7 @@ public class AhnungDatabaseTest {
             AhnungDatabase.create(files);
             fail("exists");
         } catch(final IOException ex) {
-            assertTrue(ex.getMessage(), ex.getMessage().contains(folder.getPath()));
+            assertTrue(ex.getMessage(), ex.getMessage().contains(files.getFolder().getPath()));
         }
     }
 
@@ -585,8 +588,89 @@ public class AhnungDatabaseTest {
         try {
             AhnungDatabase.open(DatabaseFiles.inNewFolder(folder));
             fail();
-        } catch(final SQLException ex) {
+        } catch(final IOException ex) {
             assertEquals(0, folder.list().length);
+        }
+    }
+
+    /** Other programs use HSQLDB too: theirs isn't touched. */
+    @Test
+    public void theDatabaseOfAnotherProgramIsRefused() throws Exception {
+        final File folder = temporary.newFolder("Shop");
+        try(final Connection other = DriverManager.getConnection(
+                "jdbc:hsqldb:file:" + new File(folder, "Shop").getPath() + ";shutdown=true", "SA", "");
+            final Statement statement = other.createStatement()) {
+            statement.execute("CREATE TABLE customer (id INT PRIMARY KEY)");
+        }
+        for(final boolean viewing : new boolean[]{true, false}) {
+            try {
+                (viewing ? AhnungDatabase.view(DatabaseFiles.find(folder)) : AhnungDatabase.open(DatabaseFiles.find(folder))).close();
+                fail("opened");
+            } catch(final SQLException ex) {
+                assertEquals("It isn't a database of Ahnung.", ex.getMessage());
+            }
+        }
+        final String script = new String(Files.readAllBytes(new File(folder, "Shop.script").toPath()), "UTF-8");
+        assertTrue(script, script.contains("CUSTOMER") && !script.contains("EVIDENCE"));
+        assertFalse("closed again", new File(folder, "Shop.lck").exists());
+    }
+
+    /** As if the program was killed right after it: only what's in the files counts. */
+    @Test
+    public void whatIsStoredIsInTheFilesAtOnce() throws Exception {
+        final DatabaseFiles files = DatabaseFiles.inNewFolder(new File(temporary.getRoot(), "Huber"));
+        final File copy = temporary.newFolder("copy");
+        try(final AhnungDatabase opened = AhnungDatabase.create(files)) {
+            opened.insert(withInk(), 0);
+            for(final File file : files.getFolder().listFiles()) {
+                if(!file.getName().endsWith(".lck")) {
+                    Files.copy(file.toPath(), new File(copy, file.getName()).toPath());
+                }
+            }
+        }
+        try(final AhnungDatabase killed = AhnungDatabase.open(DatabaseFiles.find(copy))) {
+            final Page page = page(killed.load().getEvidence(), 0);
+            assertEquals(withInk().getSnippet(), page.getSnippet());
+            assertEquals(3, page.getImage().read().getLength());
+        }
+    }
+
+    /** Ink is written again with every change of its page. */
+    @Test
+    public void theFilesDontGrowWithEveryChange() throws Exception {
+        final DatabaseFiles files = DatabaseFiles.inNewFolder(new File(temporary.getRoot(), "Huber"));
+        final File images = new File(files.getFolder(), "Huber.lobs");
+        try(final AhnungDatabase opened = AhnungDatabase.create(files)) {
+            Page page = opened.insert(withInk(), 0);
+            final long size = images.length();
+            for(int i=0; i<5; ++i) {
+                final List<Instance> objects = new ArrayList<>(page.getSnippet().getInstances());
+                objects.set(0, objects.get(0).withNote("changed " + i));
+                page = opened.update(page, page.withSnippet(new Snippet(objects)), NONE);
+            }
+            assertEquals(size, images.length());
+        }
+    }
+
+    /** HSQLDB opens a database only once in a program, for both or for none. */
+    @Test
+    public void itsNotOpenForBothInOneProgram() throws Exception {
+        final DatabaseFiles files = DatabaseFiles.inNewFolder(new File(temporary.getRoot(), "Huber"));
+        try(final AhnungDatabase editing = AhnungDatabase.create(files)) {
+            try {
+                AhnungDatabase.view(files).close();
+                fail("could be changed");
+            } catch(final IOException ex) {
+                editing.insert(certificate(), 0);
+            }
+        }
+        try(final AhnungDatabase viewing = AhnungDatabase.view(files)) {
+            try {
+                AhnungDatabase.open(files).close();
+                fail("couldn't be changed");
+            } catch(final IOException ex) {
+                assertEquals(1, viewing.load().getEvidence().size());
+            }
         }
     }
 
@@ -602,7 +686,7 @@ public class AhnungDatabaseTest {
     }
 
     /** The certificate with the ink of Paul's forename and of the place. */
-    static Evidence withInk() {
+    static Page withInk() {
         final Bitmap word = new Bitmap(30, 8);
         word.set(2, 3, true);
         word.set(25, 6, true);
@@ -623,10 +707,10 @@ public class AhnungDatabaseTest {
 
     @Test
     public void inkIsStoredWithItsValue() throws SQLException {
-        final Evidence stored = database.insert(withInk(), 0);
+        final Page stored = database.insert(withInk(), 0);
         assertEquals(2, count("instance_ink"));
         final AhnungDatabase again = new AhnungDatabase(connection, "again");
-        final Evidence loaded = again.load().getEvidence().get(0);
+        final Page loaded = page(again.load().getEvidence(), 0);
         assertEquals(stored.withImage(Image.NONE), loaded.withImage(Image.NONE));
         assertEquals(new java.awt.Rectangle(102, 43, 24, 4),
                 loaded.getSnippet().getInstance(3).getInk().get("forename").getBounds());
@@ -636,10 +720,10 @@ public class AhnungDatabaseTest {
         unnamed.remove("forename");
         final List<Instance> instances = new ArrayList<>(stored.getSnippet().getInstances());
         instances.set(0, new Instance(3, "Person", unnamed, stored.getSnippet().getInstance(3).getInk()));
-        final Evidence forgotten = database.update(stored, stored.withSnippet(new Snippet(instances)), NONE);
+        final Page forgotten = database.update(stored, stored.withSnippet(new Snippet(instances)), NONE);
         assertEquals(1, count("instance_ink"));
-        assertEquals(forgotten.withImage(Image.NONE), database.load().getEvidence().get(0).withImage(Image.NONE));
-        database.remove(Collections.singletonList(forgotten), Collections.<Evidence>emptyList());
+        assertEquals(forgotten.withImage(Image.NONE), page(database.load().getEvidence(), 0).withImage(Image.NONE));
+        database.arrange(Collections.singletonList(forgotten), Collections.<Evidence>emptyList());
         assertEquals(0, count("instance_ink"));
     }
 
@@ -667,17 +751,94 @@ public class AhnungDatabaseTest {
         }
     }
 
+    private static Ink ink(final int x) {
+        final Bitmap bitmap = new Bitmap(9, 5);
+        bitmap.set(1, 2, true);
+        bitmap.set(7, 4, true);
+        return Ink.of(bitmap, x, 20);
+    }
+
+    @Test
+    public void inkOfTheEvidenceItselfIsStored() throws SQLException {
+        withChurchRecords();
+        final Page plain = database.insert(withInk().withType("ChurchRecord", churchRecord().getValues()), 0);
+        assertEquals(0, count("evidence_ink"));
+
+        //only ink changed
+        Page stored = database.update(plain, plain.withInk(Collections.singletonMap("page", ink(5))), NONE);
+        assertEquals(1, count("evidence_ink"));
+        assertEquals("the objects keep theirs", 2, count("instance_ink"));
+        assertEquals(stored, database.load().getEvidence().get(0));
+        assertEquals(new java.awt.Rectangle(6, 22, 7, 3),
+                page(database.load().getEvidence(), 0).getInk().get("page").getBounds());
+
+        //another value keeps it, none doesn't
+        final Map<String, String> values = new LinkedHashMap<>(stored.getValues());
+        values.put("page", "13");
+        stored = database.update(stored, stored.withType("ChurchRecord", values), NONE);
+        assertEquals(ink(5), page(database.load().getEvidence(), 0).getInk().get("page"));
+        values.remove("page");
+        stored = database.update(stored, stored.withType("ChurchRecord", values), NONE);
+        assertEquals(0, count("evidence_ink"));
+        assertEquals(stored, database.load().getEvidence().get(0));
+
+        //new evidence has it at once, and it goes with the evidence
+        final Page second = database.insert(churchRecord().withInk(Collections.singletonMap("parish", ink(0))), 1);
+        assertEquals(Arrays.asList(stored, second), database.load().getEvidence());
+        database.arrange(Arrays.asList(stored, second), Collections.<Evidence>emptyList());
+        assertEquals(0, count("evidence_ink"));
+    }
+
+    @Test
+    public void inkFollowsRenamedAttributes() throws SQLException, SchemaException {
+        withChurchRecords();
+        final Map<String, String> same = values("repository", "r", "parish", "p", "page", "12", "entry", "12");
+        final Page stored = database.insert(certificate().withType("ChurchRecord", same)
+                .withInk(Collections.singletonMap("page", ink(5))), 0);
+        final Map<String, String> swapped = new LinkedHashMap<>();
+        swapped.put("page", "entry");
+        swapped.put("entry", "page");
+        final Page renamed = new Renaming(Collections.<String, String>emptyMap(),
+                Collections.singletonMap("ChurchRecord", swapped)).applyToType(stored);
+        assertEquals("equal values, only the ink tells", stored.getValues(), renamed.getValues());
+        assertEquals(Collections.singletonMap("entry", ink(5)), renamed.getInk());
+        database.replaceSchema(database.load().getSchema(), Collections.singletonList(stored),
+                Collections.singletonList(renamed), NONE);
+        assertEquals(renamed.getInk(), page(database.load().getEvidence(), 0).getInk());
+    }
+
+    @Test
+    public void inkOfTheEvidenceItselfIsPlainSqlToo() throws SQLException {
+        withChurchRecords();
+        database.insert(churchRecord().withInk(Collections.singletonMap("page", ink(5))), 0);
+        for(final String wrong : Arrays.asList("'parish', -1", "'entry', 0")) { //outside, without value
+            try {
+                execute("INSERT INTO evidence_ink (evidence, attribute, x, y, png)"
+                      + " SELECT evidence, " + wrong + ", 0, png FROM evidence_ink");
+                fail(wrong);
+            } catch(final SQLException expected) {
+            }
+        }
+        execute("UPDATE evidence_ink SET png = X'0102'");
+        try {
+            database.load();
+            fail("broken ink");
+        } catch(final SQLException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("ink of page"));
+        }
+    }
+
     @Test
     public void notesAreStored() throws SQLException {
-        final Evidence plain = certificate();
+        final Page plain = certificate();
         final List<Instance> instances = new ArrayList<>(plain.getSnippet().getInstances());
         final Instance person = instances.get(0);
         instances.set(0, new Instance(person.getId(), person.getType(), person.getValues(), person.getInk(),
                 "Two lines\nof \"any\" text"));
-        final Evidence noted = plain.withNote("torn at the corner").withSnippet(new Snippet(instances));
+        final Page noted = plain.withNote("torn at the corner").withSnippet(new Snippet(instances));
 
-        final Evidence stored = database.insert(noted, 0);
-        Evidence loaded = database.load().getEvidence().get(0);
+        final Page stored = database.insert(noted, 0);
+        Page loaded = page(database.load().getEvidence(), 0);
         assertEquals(stored, loaded);
         assertEquals("torn at the corner", loaded.getNote());
         assertEquals("Two lines\nof \"any\" text", loaded.getSnippet().getInstances().get(0).getNote());
@@ -687,5 +848,301 @@ public class AhnungDatabaseTest {
         assertEquals(loaded, database.load().getEvidence().get(0));
         assertEquals(0, count("evidence WHERE note IS NOT NULL"));
         assertEquals(0, count("instance WHERE note IS NOT NULL"));
+    }
+
+    private static Ink dot(final int x) {
+        final Bitmap bitmap = new Bitmap(3, 3);
+        bitmap.set(1, 1, true);
+        return Ink.of(bitmap, x, 7);
+    }
+
+    /** A church book of a cover with its title, a page with objects and one without an image. */
+    static Document book() {
+        final Page cover = new Page(new ImmutableFileBlob("cover.jpg", new byte[]{7}));
+        final Page baptism = churchRecord().withInk(Collections.singletonMap("page", dot(5))).withNote("torn");
+        final Page lost = new Page("lost", Image.NONE, null, values("page", "14"), Snippet.EMPTY);
+        return new Document(Arrays.asList(cover, baptism, lost))
+                .withType("ChurchRecord", values("name", "Taufbuch", "repository", "Diözesanarchiv Graz", "parish", "St. Andrä",
+                        "book", "Taufbuch 1820", "signature", "471"))
+                .withPageInk(Collections.singletonMap("book", new PageInk(cover.getId(), dot(2))))
+                .withNote("bound anew");
+    }
+
+    @Test
+    public void documentsRoundTrip() throws SQLException, IOException {
+        withChurchRecords();
+        final Page before = database.insert(certificate(), 0);
+        final Document stored = database.insert(book(), 1);
+        final Page after = database.insert(certificate(), 2);
+        assertEquals(Arrays.asList(before, stored, after), database.load().getEvidence());
+        assertTrue(database.load().getWarnings().isEmpty());
+
+        final Document book = book();
+        assertEquals(book.getValues(), stored.getValues());
+        assertEquals(book.getNote(), stored.getNote());
+        assertEquals("the ink is on the stored page", new PageInk(stored.getPages().get(0).getId(), dot(2)),
+                stored.getPageInk().get("book"));
+        for(int i=0; i<3; ++i) {
+            final Page page = book.getPages().get(i), storedPage = stored.getPages().get(i);
+            assertNotEquals(page.getId(), storedPage.getId());
+            assertEquals(page.withId("same").withImage(Image.NONE), storedPage.withId("same").withImage(Image.NONE));
+            assertEquals(page.getImage().read(), storedPage.getImage().read());
+        }
+        assertTrue(stored.getPages().get(2).getImage().isNone());
+
+        final AhnungDatabase again = new AhnungDatabase(connection, "again");
+        final Document loaded = (Document)again.load().getEvidence().get(1);
+        assertEquals(stored.withPages(page -> page.withImage(Image.NONE)),
+                loaded.withPages(page -> page.withImage(Image.NONE)));
+        assertEquals(1, (int)database.count().get(Stored.DOCUMENTS));
+        assertEquals(5, (int)database.count().get(Stored.PAGES));
+
+        final Document empty = database.insert(new Document(Collections.<Page>emptyList()), 3);
+        assertEquals(empty, database.load().getEvidence().get(3));
+    }
+
+    @Test
+    public void documentsAndTheirPagesAreUpdatedOnTheirOwn() throws SQLException {
+        final Document stored = database.insert(book(), 0);
+        final Page old = stored.getPages().get(1);
+        final Page updated = old.withType("Letter", values("page", "13", "name", "Seite 12"))
+                .withSnippet(new Snippet(Collections.singletonList(new Instance(1, "Person"))));
+        database.update(old, updated, NONE);
+        final Document changed = stored.withPages(page -> page==old ? updated.withType(null, updated.getValues()) : page);
+        assertEquals("the schema hasn't got Letter", 2, database.load().getWarnings().size());
+        assertTrue(database.load().getWarnings().toString(),
+                database.load().getWarnings().contains("Taufbuch › Seite 12: the type Letter is gone, its values stay"));
+        assertEquals(changed.withType(null, changed.getValues()), database.load().getEvidence().get(0));
+
+        final Page last = changed.getPages().get(2);
+        final Document described = changed.withNote(null)
+                .withType(null, values("book", "Taufbuch 1821", "title", "II", "name", "Taufbuch II"))
+                .withPageInk(Collections.singletonMap("title", new PageInk(last.getId(), dot(9))));
+        arrange(changed, described);
+        assertEquals(described, database.load().getEvidence().get(0));
+        final Document moved = described.withPageInk(Collections.singletonMap("title",
+                new PageInk(old.getId(), dot(9))));
+        arrange(described, moved);
+        assertEquals("the same ink on another page", moved, database.load().getEvidence().get(0));
+
+        for(final Evidence wrong : Arrays.asList(
+                moved.withPages(page -> page.getId().equals(old.getId()) ? named(page, "other") : page),
+                moved.withPages(Collections.singletonList(certificate())), certificate())) {
+            try {
+                arrange(moved, wrong);
+                fail("pages are stored and changed on their own");
+            } catch(final IllegalArgumentException ex) {
+                assertEquals(moved, database.load().getEvidence().get(0));
+            }
+        }
+    }
+
+    private void arrange(final Evidence old, final Evidence updated) throws SQLException {
+        assertEquals(Collections.singletonList(updated),
+                database.arrange(Collections.singletonList(old), Collections.singletonList(updated)));
+    }
+
+    @Test
+    public void aDocumentIsRemovedWithItsPages() throws SQLException {
+        final Page photograph = database.insert(certificate(), 0);
+        final Document book = database.insert(book(), 1);
+        final Page baptism = book.getPages().get(1);
+        database.changeDecisions(NONE, Collections.singletonList(
+                decision(Decision.Kind.SAME, photograph, 3, baptism, 3)));
+        assertEquals(1, count("decision"));
+        database.arrange(Arrays.asList(photograph, book), Collections.<Evidence>singletonList(photograph));
+        assertEquals(Collections.<Evidence>singletonList(photograph), database.load().getEvidence());
+        assertEquals(1, count("evidence"));
+        assertEquals(3, count("instance"));
+        assertEquals("the photograph's file name", 1, count("evidence_value"));
+        for(final String table : Arrays.asList("evidence_ink", "decision")) {
+            assertEquals(table, 0, count(table));
+        }
+    }
+
+    @Test
+    public void schemaChangesReachThePagesOfDocuments() throws Exception {
+        withChurchRecords();
+        final Page photograph = database.insert(certificate(), 0);
+        final Document book = database.insert(book(), 1);
+        final List<Decision> decisions = Collections.singletonList(
+                decision(Decision.Kind.SAME, photograph, 3, book.getPages().get(1), 3));
+        database.changeDecisions(NONE, decisions);
+        final Map<String, String> attributes = new LinkedHashMap<>();
+        attributes.put("book", "title");
+        attributes.put("page", "number");
+        final SchemaChange change = new SchemaChange(Schema.parse("type Register { Text repository, Text parish, "
+                + "Text title, Text number }", "type Human { Text forename }"),
+                new Renaming(Collections.singletonMap("ChurchRecord", "Register"),
+                        Collections.singletonMap("ChurchRecord", attributes)),
+                new Renaming(Collections.singletonMap("Person", "Human"),
+                        Collections.<String, Map<String, String>>emptyMap()));
+        final List<Evidence> old = database.load().getEvidence(), renamed = change.rename(old);
+        database.replaceSchema(change.getSchema(), old, renamed, decisions);
+
+        final AhnungDatabase.Content content = database.load();
+        assertEquals(renamed, content.getEvidence());
+        assertEquals(decisions, content.getDecisions());
+        final Document changed = (Document)content.getEvidence().get(1);
+        assertEquals("Register", changed.getType());
+        assertEquals(book.getPageInk().get("book"), changed.getPageInk().get("title"));
+        final Page page = changed.getPages().get(1);
+        assertEquals("Register", page.getType());
+        assertEquals("12", page.getValues().get("number"));
+        assertEquals(dot(5), page.getInk().get("number"));
+        assertEquals("Human", page.getSnippet().getInstance(3).getType());
+    }
+
+    /** Whatever would be left out without a word is refused. */
+    @Test
+    public void strayPagesAndInkAreTold() throws SQLException {
+        final Page alone = database.insert(certificate(), 0);
+        final Document book = database.insert(book(), 1);
+        final String page = book.getPages().get(1).getId();
+        execute("UPDATE evidence_ink SET page = " + alone.getId() + " WHERE evidence = " + book.getId());
+        assertLoadFails("The ink of book of evidence " + book.getId());
+        execute("UPDATE evidence_ink SET page = " + page + " WHERE evidence = " + book.getId());
+        assertEquals(page, database.load().getEvidence().get(1).getPageInk().get("book").getPageId());
+        execute("UPDATE evidence SET document = " + alone.getId() + " WHERE id = " + book.getPages().get(2).getId());
+        assertLoadFails("Evidence " + alone.getId() + " has pages but is no document");
+        for(final String sql : Arrays.asList("UPDATE evidence SET image = X'00' WHERE id = " + book.getId(),
+                "UPDATE evidence SET document = " + alone.getId() + " WHERE id = " + book.getId(),
+                "UPDATE evidence SET kind = 'book' WHERE id = " + book.getId())) {
+            try {
+                execute(sql);
+                fail(sql);
+            } catch(final SQLException ex) {
+                assertTrue(ex.getMessage(), ex.getMessage().contains("check constraint"));
+            }
+        }
+    }
+
+    private void assertLoadFails(final String message) {
+        try {
+            database.load();
+            fail(message);
+        } catch(final SQLException ex) {
+            assertTrue(ex.getMessage(), ex.getMessage().startsWith(message));
+        }
+    }
+
+    @Test
+    public void pagesAreCombinedMovedAndTakenOut() throws SQLException {
+        withChurchRecords();
+        final Page a = database.insert(certificate(), 0), b = database.insert(churchRecord(), 1);
+        final Document stored = database.insert(book(), 2);
+        final Page c = database.insert(certificate(), 3);
+        final Page cover = stored.getPages().get(0), baptism = stored.getPages().get(1), lost = stored.getPages().get(2);
+        final Decision decision = decision(Decision.Kind.SAME, a, 3, c, 3);
+        database.changeDecisions(NONE, Collections.singletonList(decision));
+
+        //c and a make a new document, b and the cover change places
+        final Document album = new Document(Arrays.asList(c, a))
+                .withType(null, values("title", "Album")).withNote("mine")
+                .withPageInk(Collections.singletonMap("title", new PageInk(a.getId(), dot(4))));
+        List<Evidence> old = Arrays.asList(a, b, stored, c);
+        List<Evidence> now = database.arrange(old, Arrays.asList(cover,
+                stored.withPages(Arrays.asList(lost, b, baptism)), album));
+        assertEquals(now, database.load().getEvidence());
+        final Document newAlbum = (Document)now.get(2);
+        assertEquals(album.withId(newAlbum.getId()), newAlbum);
+        assertTrue("it left with the cover", now.get(1).getPageInk().isEmpty());
+        assertEquals("its values stay", stored.getValues(), now.get(1).getValues());
+        assertEquals(Collections.singletonList(decision), database.load().getDecisions());
+
+        //the album is dissolved, a deleted with the decision about it, and with the book its pages but one
+        old = now;
+        now = database.arrange(old, Arrays.asList(c, baptism, cover));
+        assertEquals(Arrays.asList(c, baptism, cover), now);
+        assertEquals(now, database.load().getEvidence());
+        assertTrue(database.load().getDecisions().isEmpty());
+        assertEquals(3, count("evidence"));
+        assertEquals(baptism.getPageInk().size(), count("evidence_ink"));
+    }
+
+    @Test
+    public void whatCantBeArrangedChangesNothing() throws SQLException {
+        withChurchRecords();
+        final Page a = database.insert(certificate(), 0);
+        final Document book = database.insert(book(), 1);
+        final List<Evidence> old = Arrays.asList(a, book);
+        final Page first = book.getPages().get(0);
+        for(final List<Evidence> wrong : Arrays.<List<Evidence>>asList(Arrays.asList(a, a, book),
+                Arrays.asList(a, book, first), Arrays.asList(a, book, new Document(Arrays.asList(first))),
+                Arrays.asList(a, certificate()), Arrays.asList(a.withNote("changed"), book),
+                Arrays.asList(book, book))) {
+            try {
+                database.arrange(old, wrong);
+                fail(wrong.toString());
+            } catch(final IllegalArgumentException ex) {
+                assertEquals(old, database.load().getEvidence());
+            }
+        }
+    }
+
+    @Test
+    public void pagesAreAddedToDocuments() throws SQLException, IOException {
+        withChurchRecords();
+        final Document book = database.insert(book(), 0);
+        final List<Page> added = database.insert(Arrays.asList(certificate(), churchRecord()), book, 3);
+        final List<Page> pages = new ArrayList<>(book.getPages());
+        pages.addAll(added);
+        assertEquals(book.withPages(pages), database.load().getEvidence().get(0));
+        final Document longer = book.withPages(pages);
+        pages.addAll(1, database.insert(Arrays.asList(churchRecord(), certificate()), longer, 1));
+        assertEquals("in between", book.withPages(pages), database.load().getEvidence().get(0));
+        try {
+            database.insert(Collections.singletonList(certificate()), longer, 6);
+            fail();
+        } catch(final IndexOutOfBoundsException ex) {
+            assertEquals(book.withPages(pages), database.load().getEvidence().get(0));
+        }
+        assertEquals(certificate().getImage().read(), added.get(0).getImage().read());
+        assertEquals(certificate().getSnippet(), added.get(0).getSnippet());
+    }
+
+    /** @return file name to content */
+    private static Map<String, List<Byte>> contents(final File folder) throws IOException {
+        final Map<String, List<Byte>> contents = new java.util.TreeMap<>();
+        for(final File file : folder.listFiles()) {
+            final List<Byte> bytes = new ArrayList<>();
+            for(final byte b : java.nio.file.Files.readAllBytes(file.toPath())) {
+                bytes.add(b);
+            }
+            contents.put(file.getName(), bytes);
+        }
+        return contents;
+    }
+
+    @Test
+    public void lookingChangesNothing() throws Exception {
+        final File folder = new File(temporary.getRoot(), "Huber");
+        final DatabaseFiles files = DatabaseFiles.inNewFolder(folder);
+        try(final AhnungDatabase created = AhnungDatabase.create(files)) {
+            assertFalse(created.isReadOnly());
+            assertEquals(files, created.getFiles());
+            created.insert(certificate(), 0);
+        }
+        final Map<String, List<Byte>> before = contents(folder);
+        try(final AhnungDatabase first = AhnungDatabase.view(files); final AhnungDatabase second = AhnungDatabase.view(files)) {
+            assertTrue(first.isReadOnly() && second.isReadOnly());
+            final List<Evidence> evidence = first.load().getEvidence();
+            assertEquals(certificate().getSnippet(), page(evidence, 0).getSnippet());
+            assertEquals(3, page(second.load().getEvidence(), 0).getImage().read().getLength());
+            assertEquals(1, (int)first.count().get(Stored.PAGES));
+            try {
+                first.insert(certificate(), 1);
+                fail("written");
+            } catch(final SQLException ex) {
+                assertEquals(evidence, first.load().getEvidence());
+            }
+            try {
+                first.replaceSchema(Schema.parse("", "type Person { Text forename }"), evidence, evidence, NONE);
+                fail("written");
+            } catch(final SQLException ex) {
+                assertEquals(Schema.EMPTY, first.load().getSchema());
+            }
+        }
+        assertEquals(before, contents(folder));
     }
 }

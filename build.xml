@@ -74,7 +74,7 @@
     <!--
     The libraries BetterSwing needs at runtime (Commons IO), which NetBeans
     doesn't copy, the schema files to import, where the file chooser looks for
-    them, and the licences.
+    them, the example to open, and the licences.
     -->
     <target name="-post-jar">
         <copy todir="${dist.dir}/lib">
@@ -83,6 +83,9 @@
         <copy todir="${dist.dir}/schemas">
             <fileset dir="schemas"/>
         </copy>
+        <copy todir="${dist.dir}/examples">
+            <fileset dir="examples" excludes="**/*.guard"/>
+        </copy>
         <copy todir="${dist.dir}">
             <fileset dir="." includes="LICENSE,THIRD-PARTY-LICENSES.txt"/>
         </copy>
@@ -90,7 +93,8 @@
 
     <!--
     One jar with everything in it, the libraries too: "ant fatjar" builds
-    dist/Ahnung-all.jar, started with "java -jar Ahnung-all.jar".
+    dist/Ahnung-all.jar, started with "java -jar Ahnung-all.jar". For a release
+    the example is zipped too: dist/example.zip.
     -->
     <target name="fatjar" depends="jar" description="Builds one jar with all libraries in it.">
         <jar destfile="${dist.dir}/Ahnung-all.jar" duplicate="preserve" filesetmanifest="skip">
@@ -101,5 +105,6 @@
                 <attribute name="Main-Class" value="${main.class}"/>
             </manifest>
         </jar>
+        <zip destfile="${dist.dir}/example.zip" basedir="examples" excludes="**/*.guard"/>
     </target>
 </project>

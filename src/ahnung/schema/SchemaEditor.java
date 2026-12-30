@@ -3,6 +3,7 @@ package ahnung.schema;
 import ahnung.Buttons;
 import ahnung.Help;
 import ahnung.Question;
+import ahnung.TextRenderer;
 import ahnung.evidence.Evidence;
 import betterswing.editor.EditorComponent;
 import betterswing.editor.InvalidInputException;
@@ -21,13 +22,14 @@ import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.DefaultComboBoxModel;
@@ -75,22 +77,21 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         /** the name that objects or evidence have, null if new */
         final String original;
         String name;
-        /** a {@link Primitive} or a {@link TypeDraft} */
+        /** {@link Attribute#TEXT} or a {@link TypeDraft} */
         Object valueType;
-        boolean required, identifying;
+        boolean identifying;
 
         AttributeDraft(final String original, final String name, final Object valueType,
-                       final boolean required, final boolean identifying) {
+                       final boolean identifying) {
             this.original = original;
             this.name = name;
             this.valueType = valueType;
-            this.required = required;
             this.identifying = identifying;
         }
 
-        /** Not required, and identifying as usual: all but references do. */
+        /** Identifying as usual: all but references do. */
         AttributeDraft(final String original, final String name, final Object valueType) {
-            this(original, name, valueType, false, !(valueType instanceof TypeDraft));
+            this(original, name, valueType, !(valueType instanceof TypeDraft));
         }
 
         boolean isReference() {
@@ -148,14 +149,10 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
 
     /** What "Add what objects use" would add to the object types, to confirm first. */
     static final class Addition {
-        /** names of the new types */
-        final List<String> types = new ArrayList<>();
-        /**
-         * a {@link TypeDraft} or the name of a new type, to the attributes to
-         * add with their {@link Primitive}, {@link TypeDraft} or name of a new
-         * type
-         */
-        final Map<Object, Map<String, Object>> attributes = new LinkedHashMap<>();
+        /** the new types, without their attributes yet */
+        final List<TypeDraft> types = new ArrayList<>();
+        /** a new type or one that's there, to the attributes to add */
+        final Map<TypeDraft, List<AttributeDraft>> attributes = new LinkedHashMap<>();
         /** what objects use that can't be added, with why */
         final List<String> skipped = new ArrayList<>();
 
@@ -163,19 +160,11 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             return types.isEmpty() && attributes.isEmpty();
         }
 
-        /** @return like {@link Attribute#describe}, e.g. "birth → Event" */
-        private static String describe(final String attribute, final Object valueType) {
-            return valueType==Primitive.TEXT ? attribute
-                   : valueType instanceof Primitive
-                     ? attribute + " (" + valueType.toString().toLowerCase(Locale.ROOT) + ")"
-                   : attribute + " → " + valueType;
-        }
-
-        private String listed(final Object owner) {
-            final List<String> list = new ArrayList<>();
-            attributes.getOrDefault(owner, Collections.emptyMap())
-                    .forEach((attribute, valueType) -> list.add(describe(attribute, valueType)));
-            return String.join(", ", list);
+        /** @return the attributes to add to the type, e.g. "forename, birth → Event" */
+        private String listed(final TypeDraft type) {
+            return attributes.getOrDefault(type, Collections.emptyList()).stream().map(attribute ->
+                    attribute.isReference() ? attribute.name + " → " + attribute.valueType : attribute.name)
+                    .collect(Collectors.joining(", "));
         }
 
         /** @return the changes, e.g. "New types:\n• Occupation: title" */
@@ -183,14 +172,14 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             final StringBuilder text = new StringBuilder();
             if(!types.isEmpty()) {
                 text.append("New types:");
-                for(final String typeName : types) {
-                    text.append("\n• ").append(typeName).append(": ").append(listed(typeName));
+                for(final TypeDraft type : types) {
+                    text.append("\n• ").append(type).append(": ").append(listed(type));
                 }
             }
             final List<String> changed = new ArrayList<>();
-            for(final Object owner : attributes.keySet()) {
-                if(owner instanceof TypeDraft) {
-                    changed.add("\n• " + owner + ": " + listed(owner));
+            for(final TypeDraft type : attributes.keySet()) {
+                if(!types.contains(type)) {
+                    changed.add("\n• " + type + ": " + listed(type));
                 }
             }
             if(!changed.isEmpty()) {
@@ -321,8 +310,8 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                     draft.color = def.getColor();
                     for(final Attribute attribute : def.getAttributes()) {
                         draft.attributes.add(new AttributeDraft(attribute.getName(), attribute.getName(),
-                                attribute.isReference() ? draft(attribute.getValueType()) : attribute.getPrimitive(),
-                                attribute.isRequired(), attribute.isIdentifying()));
+                                attribute.isReference() ? draft(attribute.getValueType()) : Attribute.TEXT,
+                                attribute.isIdentifying()));
                     }
                 }
             } finally {
@@ -344,8 +333,7 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                 text.append(draft.original).append('>').append(draft.name).append(draft.color).append('{');
                 for(final AttributeDraft attribute : draft.attributes) {
                     text.append(attribute.original).append('>').append(attribute.name).append(':')
-                        .append(attribute.valueTypeName()).append(attribute.required ? "!" : "")
-                        .append(attribute.identifying ? "=" : "~").append(',');
+                        .append(attribute.valueTypeName()).append(attribute.identifying ? "=" : "~").append(',');
                 }
                 text.append('}');
             }
@@ -377,7 +365,6 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                                 + attribute.name + ".");
                     }
                     attributes.add(new Attribute(attribute.name, attribute.valueTypeName(),
-                            evidenceTypes && attribute.required,
                             evidenceTypes || attribute.identifying));
                 }
                 result.add(new Type(draft.name, draft.color, attributes));
@@ -414,29 +401,15 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
 
 
 
-        String askTypeName(final String initial) {
-            String text = initial;
-            while(true) {
-                final Object answer = JOptionPane.showInputDialog(this, "Name of the new type:",
-                        "New type", JOptionPane.QUESTION_MESSAGE, null, null, text);
-                if(answer == null) {
-                    return null;
-                }
-                text = answer.toString().trim();
-                boolean taken = false;
-                for(final TypeDraft draft : drafts()) {
-                    taken |= draft.name.equals(text);
-                }
-                if(Schema.isTypeName(text) && !taken) {
-                    return text;
-                }
-                JOptionPane.showMessageDialog(this, taken ? "There is a type " + text + " already."
-                        : Schema.NAME_RULE, "New type", JOptionPane.WARNING_MESSAGE);
-            }
+        /** @return the name of a new type, null if cancelled */
+        private String askTypeName() {
+            return Question.askName(this, "New type", "Name of the new type:", name ->
+                    drafts().stream().anyMatch(draft -> draft.name.equals(name)) ? "There is a type " + name + " already."
+                    : Schema.isTypeName(name) ? null : Schema.NAME_RULE);
         }
 
         void onAddType() {
-            final String name = askTypeName("");
+            final String name = askTypeName();
             if(name != null) {
                 final TypeDraft draft = new TypeDraft(null, name);
                 types.addElement(draft);
@@ -491,7 +464,7 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
         }
 
         void onAddAttribute(final TypeDraft draft) {
-            final AttributeDraft attribute = new AttributeDraft(null, "", Primitive.TEXT);
+            final AttributeDraft attribute = new AttributeDraft(null, "", Attribute.TEXT);
             draft.attributes.add(attribute);
             showForm(draft);
             final JTextField tf = nameFields.get(attribute);
@@ -577,7 +550,7 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
             //attributes
             ++c.gridy;
             final String[] headers = evidenceTypes
-                    ? new String[]{"Attribute", "Value", "Required", "", "Used by"}
+                    ? new String[]{"Attribute", "", "", "", "Used by"}
                     : new String[]{"Attribute", "Value", "Identifies", "", "Used by"};
             for(int i=0; i<headers.length; ++i) {
                 c.gridx = i;
@@ -596,22 +569,18 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
                 nameFields.put(attribute, tfName);
                 pForm.add(tfName, c);
 
-                c.gridx = 1;
-                c.weightx = 0.4;
-                final JComboBox<Object> cbValueType = valueTypeCombo(attribute);
-                pForm.add(cbValueType, c);
-                c.weightx = 0;
-                c.fill = GridBagConstraints.NONE;
-                c.gridx = 2;
-                if(evidenceTypes) {
-                    final JCheckBox cbRequired = new JCheckBox("", attribute.required);
-                    cbRequired.setToolTipText("Evidence of this type can't be stored without it");
-                    cbRequired.setEnabled(editable);
-                    cbRequired.addActionListener(e -> attribute.required = cbRequired.isSelected());
-                    pForm.add(cbRequired, c);
-                } else {
+                if(!evidenceTypes) { //evidence has only texts, and is never merged
+                    c.gridx = 1;
+                    c.weightx = 0.4;
+                    final JComboBox<Object> cbValueType = valueTypeCombo(attribute);
+                    pForm.add(cbValueType, c);
+                    c.gridx = 2;
+                    c.weightx = 0;
+                    c.fill = GridBagConstraints.NONE;
                     pForm.add(identifiesBox(attribute, cbValueType), c);
                 }
+                c.weightx = 0;
+                c.fill = GridBagConstraints.NONE;
 
                 c.gridx = 3;
                 final JButton btAttributeUp = Buttons.small("˄", "Up");
@@ -703,68 +672,54 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
 
         JComboBox<Object> valueTypeCombo(final AttributeDraft attribute) {
             final DefaultComboBoxModel<Object> model = new DefaultComboBoxModel<>();
-            for(final Primitive primitive : Primitive.values()) {
-                model.addElement(primitive);
-            }
-            if(!evidenceTypes) {
-                for(final TypeDraft draft : drafts()) {
-                    model.addElement(draft);
-                }
+            model.addElement(Attribute.TEXT);
+            for(final TypeDraft draft : drafts()) {
+                model.addElement(draft);
             }
             model.setSelectedItem(attribute.valueType);
             final JComboBox<Object> combo = new JComboBox<>(model);
-            combo.setRenderer(new DefaultListCellRenderer() {
-                @Override
-                public Component getListCellRendererComponent(final JList<?> list, final Object value,
-                        final int index, final boolean selected, final boolean focused) {
-                    return super.getListCellRendererComponent(list, value instanceof TypeDraft
-                            ? "→ " + ((TypeDraft)value).name : String.valueOf(value),
-                            index, selected, focused);
-                }
-            });
-            combo.setToolTipText(evidenceTypes ? "Text, whole number or date"
-                    : "Text, whole number, date or a reference to an object of a type");
+            combo.setRenderer(new TextRenderer<>(value -> value instanceof TypeDraft ? "→ " + value : String.valueOf(value)));
+            combo.setToolTipText("Text, or a reference to an object of a type");
             combo.setEnabled(editable);
-            combo.addActionListener(e -> attribute.setValueType(combo.getSelectedItem()));
             return combo;
         }
 
         /** @return the types and attributes objects use that the schema hasn't got, changing nothing */
         Addition fromUsage() {
             final Addition addition = new Addition();
+            final Map<String, TypeDraft> all = new HashMap<>(); //with the new ones
             for(final String typeName : usage.getTypes()) {
-                if(draft(typeName) != null) {
-                    continue;
-                }
-                if(Schema.isTypeName(typeName)) {
-                    addition.types.add(typeName);
+                final TypeDraft draft = draft(typeName);
+                if(draft != null) {
+                    all.put(typeName, draft);
+                } else if(Schema.isTypeName(typeName)) {
+                    all.put(typeName, new TypeDraft(typeName, typeName));
+                    addition.types.add(all.get(typeName));
                 } else {
                     addition.skipped.add(typeName + ": not a name");
                 }
             }
             for(final String typeName : usage.getTypes()) {
-                final TypeDraft draft = draft(typeName);
-                if(draft==null && !addition.types.contains(typeName)) {
+                final TypeDraft type = all.get(typeName);
+                if(type == null) {
                     continue;
                 }
                 for(final String attribute : usage.getAttributes(typeName)) {
-                    if(draft!=null && draft.attribute(attribute)!=null) {
+                    if(type.attribute(attribute) != null) {
                         continue;
                     }
-                    final String valueType = usage.getValueType(typeName, attribute);
-                    final Object resolved = valueType==null ? null
-                            : Primitive.of(valueType)!=null ? Primitive.of(valueType)
-                            : draft(valueType)!=null ? draft(valueType)
-                            : addition.types.contains(valueType) ? valueType : null;
+                    final String usedType = usage.getValueType(typeName, attribute);
+                    final Object valueType = usedType==null || Attribute.TEXT.equals(usedType) ? usedType
+                            : all.getOrDefault(usedType, draft(usedType));
                     if(!Schema.isAttributeName(attribute)) {
                         addition.skipped.add(typeName + "." + attribute + ": not a name");
-                    } else if(resolved == null) {
-                        addition.skipped.add(typeName + "." + attribute + (valueType==null
+                    } else if(valueType == null) {
+                        addition.skipped.add(typeName + "." + attribute + (usedType==null
                                 ? ": only points to missing objects"
-                                : ": it refers to " + valueType + ", which is not a name"));
+                                : ": it refers to " + usedType + ", which is not a name"));
                     } else {
-                        addition.attributes.computeIfAbsent(draft!=null ? draft : typeName,
-                                k -> new LinkedHashMap<>()).put(attribute, resolved);
+                        addition.attributes.computeIfAbsent(type, k -> new ArrayList<>())
+                                .add(new AttributeDraft(attribute, attribute, valueType));
                     }
                 }
             }
@@ -773,17 +728,8 @@ public class SchemaEditor extends JPanel implements EditorComponent<SchemaChange
 
         /** Adds what {@link #fromUsage} found. */
         void apply(final Addition addition) {
-            final Map<String, TypeDraft> added = new LinkedHashMap<>();
-            for(final String typeName : addition.types) {
-                final TypeDraft draft = new TypeDraft(typeName, typeName);
-                added.put(typeName, draft);
-                types.addElement(draft);
-            }
-            addition.attributes.forEach((owner, newAttributes) -> {
-                final TypeDraft draft = owner instanceof TypeDraft ? (TypeDraft)owner : added.get(owner);
-                newAttributes.forEach((attribute, valueType) -> draft.attributes.add(new AttributeDraft(
-                        attribute, attribute, valueType instanceof String ? added.get(valueType) : valueType)));
-            });
+            addition.types.forEach(types::addElement);
+            addition.attributes.forEach((type, added) -> type.attributes.addAll(added));
             lTypes.repaint();
             showForm(shown);
         }

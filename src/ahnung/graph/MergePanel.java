@@ -1,12 +1,9 @@
 package ahnung.graph;
 
-import ahnung.EditorDialog;
 import ahnung.Help;
 import ahnung.evidence.NoteArea;
-import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
 import java.awt.BorderLayout;
-import java.awt.Component;
 import java.awt.Dimension;
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -18,7 +15,6 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
-
 import static ahnung.evidence.Describer.noteHtml;
 
 
@@ -96,13 +92,5 @@ public class MergePanel extends JPanel implements EditorComponent<String> {
     @Override
     public void set(final String note) {
         noteArea.set(note);
-    }
-
-
-
-    /** @return the note, nullable, if they are to be merged */
-    public static Confirmed<String> showDialog(final Component parent, final List<Entity> entities,
-                                               final Collection<Decision> overruled) {
-        return EditorDialog.showEditDialog(parent, "Merge", new MergePanel(entities, overruled));
     }
 }

@@ -1,19 +1,18 @@
 package ahnung.graph;
 
 import ahnung.EditorDialog;
+import ahnung.Lists;
 import ahnung.Project;
 import ahnung.Search;
 import ahnung.SidePanel;
-import ahnung.SqlExceptions;
-import ahnung.evidence.Describer;
-import ahnung.evidence.Evidence;
+import ahnung.Storing;
+import ahnung.TextRenderer;
 import ahnung.evidence.Instance;
 import ahnung.evidence.NoteArea;
 import ahnung.evidence.NoteIcon;
-import ahnung.evidence.Snippet;
+import ahnung.evidence.Page;
 import ahnung.schema.Type;
 import ahnung.schema.TypeColors;
-import betterswing.editor.Confirmed;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -24,7 +23,6 @@ import java.beans.PropertyChangeListener;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -43,7 +41,6 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
-import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -60,11 +57,10 @@ import javax.swing.JSplitPane;
 import javax.swing.JToolBar;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
-import javax.swing.event.ChangeEvent;
-import javax.swing.event.ChangeListener;
 import javax.swing.event.HyperlinkEvent;
 import javax.swing.event.ListDataEvent;
 import javax.swing.event.ListDataListener;
+import static ahnung.evidence.Describer.count;
 import static ahnung.evidence.Describer.escape;
 import static ahnung.evidence.Describer.noteHtml;
 
@@ -74,12 +70,16 @@ import static ahnung.evidence.Describer.noteHtml;
  * The knowledge of a {@link Project} as a graph, recomputed whenever the
  * project changes, with the evidence of the selected entity, buttons to merge
  * and separate by hand and, on request, a panel at each side to review: entities
- * whose evidence conflicts, and those that may be the same.
+ * whose evidence conflicts, and those that may be the same. While the project is
+ * only looked at, all that changes something is gone.
  */
 public class GraphPanel extends JPanel {
 
+    private static final String CONFLICT_HTML = "#be0000";
     /** of what conflicts */
-    public static final Color CONFLICT_COLOR = new Color(0xbe, 0, 0);
+    public static final Color CONFLICT_COLOR = Color.decode(CONFLICT_HTML);
+    /** title of the message */
+    private static final String DECIDING_FAILED = "Storing the decision failed";
     private static final Logger LOGGER = Logger.getLogger(GraphPanel.class.getName());
     /** looks for possible matches, one graph after the other */
     private static final ExecutorService MATCHER = Executors.newSingleThreadExecutor(task -> {
@@ -97,6 +97,7 @@ public class GraphPanel extends JPanel {
     private final JButton btShow = new JButton("Show…");
     private final JButton btMerge = new JButton("Merge selected…");
     private final JButton btSeparate = new JButton("Separate…");
+    private final JToolBar.Separator sMerge = new JToolBar.Separator();
     private final DefaultListModel<Entity> conflicts = new DefaultListModel<>();
     private final JList<Entity> lConflicts = new JList<>(conflicts);
     private final JLabel lConflictsHeader = new JLabel();
@@ -109,6 +110,8 @@ public class GraphPanel extends JPanel {
     private final JButton btSame = new JButton("Same");
     private final JButton btDifferent = new JButton("Different");
     private final JPanel pMatchList = new JPanel(new BorderLayout(0, 4));
+    /** the note and the buttons to decide on a match */
+    private final JPanel pMatchNote = new JPanel(new BorderLayout(4, 4));
     /** at the right of the graph */
     private final SidePanel pMatches = new SidePanel(lMatchesHeader, pMatchList, 280);
     private final NoteArea matchNoteArea = new NoteArea(2, 10);
@@ -121,7 +124,7 @@ public class GraphPanel extends JPanel {
     private boolean matchesFound = false;
     /** of the match just decided, to go on with the next one; -1 if none */
     private int decidedMatch = -1;
-    private final List<ChangeListener> selectionListeners = new ArrayList<>();
+    private Runnable selectionListener = () -> { };
 
     private Project project = null;
     /** volatile: read when looking for matches */
@@ -156,6 +159,8 @@ public class GraphPanel extends JPanel {
     private final PropertyChangeListener projectListener = e -> {
         if(Project.DATABASE_PROPERTY.equals(e.getPropertyName())) {
             forget();
+        } else if(Project.VIEWING_PROPERTY.equals(e.getPropertyName())) {
+            updateViewing();
         } else if(Project.SCHEMA_PROPERTY.equals(e.getPropertyName()) && !recoloring) {
             scheduleRefresh();
         }
@@ -200,7 +205,7 @@ public class GraphPanel extends JPanel {
         tbTools.add(btFit);
         tbTools.add(btLayout);
         tbTools.add(btShow);
-        tbTools.addSeparator();
+        tbTools.add(sMerge);
         tbTools.add(btMerge);
         tbTools.add(btSeparate);
         tbTools.add(Box.createHorizontalGlue());
@@ -220,16 +225,7 @@ public class GraphPanel extends JPanel {
 
         //review list of conflicts
         lConflicts.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        lConflicts.setCellRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(final JList<?> list, final Object value,
-                    final int index, final boolean selected, final boolean focused) {
-                super.getListCellRendererComponent(list, conflictHtml((Entity)value, selected),
-                        index, selected, focused);
-                setBorder(BorderFactory.createEmptyBorder(3, 4, 3, 4));
-                return this;
-            }
-        });
+        lConflicts.setCellRenderer(TextRenderer.ofLines(GraphPanel::conflictHtml));
         lConflicts.addListSelectionListener(e -> {
             final Entity entity = lConflicts.getSelectedValue();
             if(!e.getValueIsAdjusting() && !showingConflicts && entity!=null) {
@@ -240,7 +236,8 @@ public class GraphPanel extends JPanel {
             @Override
             public void mouseClicked(final MouseEvent e) {
                 final Entity entity = lConflicts.getSelectedValue();
-                if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e) && entity!=null) {
+                if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e) && entity!=null
+                        && Lists.rowAt(lConflicts, e)>=0) {
                     openEvidence(entity, lConflicts, e.getX(), e.getY());
                 }
             }
@@ -248,16 +245,7 @@ public class GraphPanel extends JPanel {
 
         //review list of possible matches
         lMatches.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        lMatches.setCellRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(final JList<?> list, final Object value,
-                    final int index, final boolean selected, final boolean focused) {
-                super.getListCellRendererComponent(list, matchHtml((PossibleMatch)value, selected),
-                        index, selected, focused);
-                setBorder(BorderFactory.createEmptyBorder(3, 4, 3, 4));
-                return this;
-            }
-        });
+        lMatches.setCellRenderer(TextRenderer.ofLines(GraphPanel::matchHtml));
         lMatches.addListSelectionListener(e -> {
             if(!e.getValueIsAdjusting() && !showingMatches) {
                 revealMatchOfList();
@@ -272,7 +260,6 @@ public class GraphPanel extends JPanel {
         pDecide.add(btSame);
         pDecide.add(btDifferent);
         pMatchList.add(new JScrollPane(lMatches), BorderLayout.CENTER);
-        final JPanel pMatchNote = new JPanel(new BorderLayout(4, 4));
         final JLabel lbNote = new JLabel("Note, stored with your decision");
         lbNote.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 0));
         pMatchNote.add(lbNote, BorderLayout.NORTH);
@@ -310,6 +297,21 @@ public class GraphPanel extends JPanel {
             project.addPropertyChangeListener(projectListener);
         }
         refresh();
+        updateViewing();
+    }
+
+    private boolean isViewing() {
+        return project!=null && project.isViewing();
+    }
+
+    /** What would change something is shown only while that's possible. */
+    private void updateViewing() {
+        final boolean editing = !isViewing();
+        sMerge.setVisible(editing);
+        btMerge.setVisible(editing);
+        btSeparate.setVisible(editing);
+        pMatchNote.setVisible(editing);
+        onSelectionChanged(); //the details have links to edit notes
     }
 
     /**
@@ -320,16 +322,17 @@ public class GraphPanel extends JPanel {
         this.evidenceOpener = opener!=null ? opener : key -> { };
     }
 
-    public void setHighlightedEvidence(final Set<String> evidenceIds) {
-        canvas.setHighlightedEvidence(evidenceIds);
+    public void setHighlightedPages(final Set<String> pageIds) {
+        canvas.setHighlightedPages(pageIds);
     }
 
     public List<Entity> getSelectedEntities() {
         return canvas.getSelectedEntities();
     }
 
-    public void addSelectionListener(final ChangeListener listener) {
-        selectionListeners.add(listener);
+    /** @param listener called when other entities are selected */
+    public void setSelectionListener(final Runnable listener) {
+        selectionListener = Objects.requireNonNull(listener);
     }
 
 
@@ -422,13 +425,15 @@ public class GraphPanel extends JPanel {
         if(!refreshPending) {
             refreshPending = true;
             SwingUtilities.invokeLater(() -> {
-                refreshPending = false;
-                refresh();
+                if(refreshPending) { //else done at once meanwhile
+                    refresh();
+                }
             });
         }
     }
 
     private void refresh() {
+        refreshPending = false;
         graph = project!=null ? project.merge() : KnowledgeGraph.EMPTY;
         showConflicts();
         findMatches();
@@ -451,11 +456,6 @@ public class GraphPanel extends JPanel {
         lStatusConflicts.setText(conflicts.isEmpty() ? "" : " · " + conflicts.size() + " with conflicts");
         updateMatches(); //tells the change listener
         onSelectionChanged();
-    }
-
-    /** @return e.g. "1 object" or "2 objects" */
-    static String count(final int count, final String singular, final String plural) {
-        return count + " " + (count==1 ? singular : plural);
     }
 
     /** Shows or hides the list of entities whose evidence conflicts, at the left of the graph. */
@@ -511,7 +511,7 @@ public class GraphPanel extends JPanel {
             for(final Entity target : entity.getReferences(f)) {
                 values.add("→ " + escape(target.getLabel()));
             }
-            html.append("<br>").append(selected ? "" : "<font color=\"#be0000\">")
+            html.append("<br>").append(selected ? "" : "<font color=\"" + CONFLICT_HTML + "\">")
                 .append(escape(attributes.get(f))).append(": ").append(values)
                 .append(selected ? "" : "</font>");
         }
@@ -619,6 +619,19 @@ public class GraphPanel extends JPanel {
         matchNoteArea.setEditable(match != null);
     }
 
+    /** @return the possible matches with a note but no decision yet, each with its note: they aren't stored */
+    public List<String> getUndecidedNotes() {
+        final List<String> notes = new ArrayList<>();
+        for(final PossibleMatch match : Collections.list(matches.elements())) {
+            final boolean shown = notedMatch!=null && pair(notedMatch).equals(pair(match));
+            final String note = shown ? matchNoteArea.get() : matchNotes.get(pair(match));
+            if(note != null) {
+                notes.add(match.getFirst() + " / " + match.getSecond() + ": " + note);
+            }
+        }
+        return notes;
+    }
+
     /** Selects both entities of the selected match in the graph. */
     private void revealMatchOfList() {
         final PossibleMatch match = lMatches.getSelectedValue();
@@ -635,9 +648,14 @@ public class GraphPanel extends JPanel {
         }
         final String note = matchNoteArea.get();
         decidedMatch = lMatches.getSelectedIndex();
-        final List<Entity> both = Arrays.asList(match.getFirst(), match.getSecond());
-        final boolean stored = same ? merge(both, note)
-                : decide(Collections.<Decision>emptyList(), different(match.getFirst(), match.getSecond(), note));
+        final boolean stored = Storing.store(this, DECIDING_FAILED, () -> {
+            if(same) {
+                merge(Arrays.asList(match.getFirst(), match.getSecond()), note);
+            } else {
+                project.decide(Collections.<Decision>emptyList(),
+                        Decisions.different(keysOf(match.getFirst()), keysOf(match.getSecond()), note));
+            }
+        });
         if(stored) { //taken back later, the note isn't proposed again
             matchNotes.remove(pair(match));
             if(notedMatch!=null && pair(notedMatch).equals(pair(match))) {
@@ -668,13 +686,13 @@ public class GraphPanel extends JPanel {
 
     /** @return whether several entities are selected, to {@link #mergeSelected merge} them */
     public boolean canMerge() {
-        return canvas.getSelectedEntities().size() >= 2;
+        return !isViewing() && canvas.getSelectedEntities().size() >= 2;
     }
 
     /** @return whether an entity of several objects is selected, to {@link #separateSelected separate} them */
     public boolean canSeparate() {
         final List<Entity> selection = canvas.getSelectedEntities();
-        return selection.size()==1 && selection.get(0).getMembers().size()>1;
+        return !isViewing() && selection.size()==1 && selection.get(0).getMembers().size()>1;
     }
 
     private void onSelectionChanged() {
@@ -690,10 +708,7 @@ public class GraphPanel extends JPanel {
         }
         epDetails.setText(details(selection));
         epDetails.setCaretPosition(0);
-        final ChangeEvent event = new ChangeEvent(this);
-        for(final ChangeListener listener : selectionListeners) {
-            listener.stateChanged(event);
-        }
+        selectionListener.run();
     }
 
     /**
@@ -706,17 +721,28 @@ public class GraphPanel extends JPanel {
             return;
         }
         final JPopupMenu menu = new JPopupMenu();
-        for(final Member member : entity.getMembers()) {
-            if(menu.getComponentCount() == MAX_MENU_ITEMS) {
-                menu.add("… all " + entity.getMembers().size() + " are listed below the graph").setEnabled(false);
-                break;
-            }
-            final JMenuItem item = new JMenuItem(member.getEvidence() + ":  "
-                    + Describer.summary(project.getSchema(), member.getInstance()));
-            item.addActionListener(e -> evidenceOpener.accept(member.getKey()));
+        addMembers(menu, entity, false, evidenceOpener);
+        menu.show(invoker, x, y);
+    }
+
+    /**
+     * Lists the objects of an entity in a menu, as many as fit the screen.
+     *
+     * @param noting whether they are listed for their notes: those with one have a sign
+     * @param chosen gets the one chosen
+     */
+    private void addMembers(final JPopupMenu menu, final Entity entity, final boolean noting,
+                            final Consumer<InstanceKey> chosen) {
+        final List<Member> members = entity.getMembers();
+        for(final Member member : members.subList(0, Math.min(members.size(), MAX_MENU_ITEMS))) {
+            final JMenuItem item = new JMenuItem(member.describeWithPage(project.getSchema()) + (noting ? "…" : ""),
+                    noting && member.getInstance().getNote()!=null ? new NoteIcon(11) : null);
+            item.addActionListener(e -> chosen.accept(member.getKey()));
             menu.add(item);
         }
-        menu.show(invoker, x, y);
+        if(members.size() > MAX_MENU_ITEMS) {
+            menu.add("… all " + members.size() + " are listed below the graph").setEnabled(false);
+        }
     }
 
 
@@ -807,13 +833,17 @@ public class GraphPanel extends JPanel {
         item.addActionListener(e -> TypeColors.choose(this, typeName,
                 TypeColors.of(project.getSchema()).get(typeName), color -> setColor(typeName, color)));
         final JPopupMenu menu = new JPopupMenu();
-        menu.add(noteMenu(entity));
-        menu.addSeparator();
+        if(!isViewing()) {
+            menu.add(noteMenu(entity));
+            menu.addSeparator();
+        }
         menu.add(only);
         menu.add(hide);
         menu.add(all);
-        menu.addSeparator();
-        menu.add(item);
+        if(!isViewing()) {
+            menu.addSeparator();
+            menu.add(item);
+        }
         menu.show(canvas, x, y);
     }
 
@@ -826,69 +856,30 @@ public class GraphPanel extends JPanel {
             return item;
         }
         final JMenu menu = new JMenu("Note");
-        for(final Member member : members) {
-            if(menu.getItemCount() == MAX_MENU_ITEMS) {
-                menu.add("… all " + members.size() + " are listed below the graph").setEnabled(false);
-                break;
-            }
-            final boolean noted = member.getInstance().getNote() != null;
-            final JMenuItem item = new JMenuItem(member.getEvidence() + ":  "
-                    + Describer.summary(project.getSchema(), member.getInstance()) + "…",
-                    noted ? new NoteIcon(11) : null);
-            item.addActionListener(e -> editNote(member.getKey()));
-            menu.add(item);
-        }
+        addMembers(menu.getPopupMenu(), entity, true, this::editNote);
         return menu;
     }
 
     private void editNote(final InstanceKey key) {
-        for(int i=0; i<project.getEvidence().size(); ++i) {
-            final Evidence evidence = project.getEvidence().get(i);
-            if(!evidence.getId().equals(key.getEvidenceId())) {
-                continue;
-            }
-            for(final Instance instance : evidence.getSnippet().getInstances()) {
-                if(instance.getId() == key.getInstanceId()) {
-                    final NoteArea area = new NoteArea(8, 40);
-                    final Confirmed<String> note = EditorDialog.showEditDialog(this, "Note on "
-                            + Describer.summary(project.getSchema(), instance) + " in " + evidence,
-                            area, instance.getNote());
-                    if(note.isPresent()) {
-                        storeNote(i, instance.getId(), note.get());
-                    }
-                    return;
-                }
-            }
+        final Instance instance = project.getInstance(key);
+        if(instance == null) {
+            return;
         }
-    }
-
-    /**
-     * @param index of the evidence
-     * @param instanceId object of the evidence the note is about
-     */
-    void storeNote(final int index, final int instanceId, final String note) {
-        final Evidence evidence = project.getEvidence().get(index);
-        final List<Instance> instances = new ArrayList<>();
-        for(final Instance instance : evidence.getSnippet().getInstances()) {
-            instances.add(instance.getId()==instanceId ? instance.withNote(note) : instance);
-        }
-        try {
-            project.setEvidence(index, evidence.withSnippet(new Snippet(instances)), null);
-        } catch(final SQLException ex) {
-            JOptionPane.showMessageDialog(this, SqlExceptions.describe(ex),
-                    "Storing the note failed", JOptionPane.ERROR_MESSAGE);
-        }
+        final NoteArea area = new NoteArea(8, 40);
+        area.set(instance.getNote());
+        final String title = "Note on " + project.describe(key);
+        Storing.storeEntered(this, "Storing the note failed", () -> EditorDialog.showEditDialog(this, title, area),
+                note -> project.setNote(key, note));
     }
 
     /** @param color null for the automatic one */
     private void setColor(final String typeName, final Color color) {
         recoloring = true;
         try {
-            project.setSchema(project.getSchema().withColor(typeName, color));
-            canvas.setTypeColors(TypeColors.of(project.getSchema()));
-        } catch(final SQLException ex) {
-            JOptionPane.showMessageDialog(this, SqlExceptions.describe(ex),
-                    "Storing the colour failed", JOptionPane.ERROR_MESSAGE);
+            if(Storing.store(this, "Storing the colour failed",
+                    () -> project.setSchema(project.getSchema().withColor(typeName, color)))) {
+                canvas.setTypeColors(TypeColors.of(project.getSchema()));
+            }
         } finally {
             recoloring = false;
         }
@@ -910,133 +901,21 @@ public class GraphPanel extends JPanel {
                 return;
             }
         }
-        final Confirmed<String> note = MergePanel.showDialog(this, selection, overruled(keys(selection)));
-        if(note.isPresent()) {
-            merge(selection, note.get());
-        }
+        final MergePanel panel = new MergePanel(selection,
+                Decisions.overruled(Decisions.keysOf(selection), project.getDecisions()));
+        Storing.storeEntered(this, DECIDING_FAILED, () -> EditorDialog.showEditDialog(this, "Merge", panel),
+                note -> merge(selection, note));
     }
 
-    private static Set<InstanceKey> keys(final List<Entity> entities) {
-        final Set<InstanceKey> keys = new LinkedHashSet<>();
-        for(final Entity entity : entities) {
-            for(final Member member : entity.getMembers()) {
-                keys.add(member.getKey());
-            }
-        }
-        return keys;
+    /** @param note nullable */
+    private void merge(final List<Entity> entities, final String note) throws SQLException {
+        final Set<InstanceKey> keys = Decisions.keysOf(entities);
+        project.decide(Decisions.overruled(keys, project.getDecisions()),
+                Decisions.same(keys, note, project.getDecisions()));
     }
 
-    /** @return the decisions that some of the objects differ: declaring all the same takes them back */
-    private List<Decision> overruled(final Set<InstanceKey> keys) {
-        final List<Decision> overruled = new ArrayList<>();
-        for(final Decision decision : project.getDecisions()) {
-            if(decision.getKind()==Decision.Kind.DISTINCT
-                    && keys.contains(decision.getFirst())
-                    && keys.contains(decision.getSecond())) {
-                overruled.add(decision);
-            }
-        }
-        return overruled;
-    }
-
-    /**
-     * @param note nullable
-     * @return whether it was stored
-     */
-    private boolean merge(final List<Entity> entities, final String note) {
-        final Set<InstanceKey> keys = keys(entities);
-        return decide(overruled(keys), same(keys, note, project.getDecisions()));
-    }
-
-    /** @return the decision, or the earlier one saying the same: it has its own note */
-    private static Decision orEarlier(final Decision decision, final Collection<Decision> earlier) {
-        for(final Decision other : earlier) {
-            if(other.getKind()==decision.getKind() && other.isAboutSamePair(decision)) {
-                return other;
-            }
-        }
-        return decision;
-    }
-
-    /**
-     * @param note on the decisions, nullable
-     * @param earlier the decisions so far: those saying the same stay as they are
-     * @return decisions that all the objects are the same: not only one of
-     *         each entity merged, the others may fit nothing any more once
-     *         the entities conflict
-     */
-    static List<Decision> same(final Collection<InstanceKey> keys, final String note,
-                               final Collection<Decision> earlier) {
-        final List<Decision> same = new ArrayList<>();
-        InstanceKey first = null;
-        for(final InstanceKey key : keys) {
-            if(first == null) {
-                first = key;
-            } else {
-                same.add(orEarlier(new Decision(Decision.Kind.SAME, first, key, note), earlier));
-            }
-        }
-        return same;
-    }
-
-    /**
-     * @param note on the decisions, nullable
-     * @return decisions that no object of one is the same as one of the other
-     */
-    static List<Decision> different(final Entity a, final Entity b, final String note) {
-        final List<Decision> result = new ArrayList<>();
-        for(final Member first : a.getMembers()) {
-            for(final Member second : b.getMembers()) {
-                result.add(new Decision(Decision.Kind.DISTINCT, first.getKey(), second.getKey(), note));
-            }
-        }
-        return result;
-    }
-
-    /**
-     * @param apart objects of the entity that aren't the same as its others,
-     *        but still as each other
-     * @param note on the decisions, nullable
-     * @param earlier the decisions so far
-     * @return the decisions to add
-     */
-    static List<Decision> separate(final Entity entity, final Set<InstanceKey> apart, final String note,
-                                   final Collection<Decision> earlier) {
-        final Set<InstanceKey> others = new LinkedHashSet<>();
-        for(final Member member : entity.getMembers()) {
-            if(!apart.contains(member.getKey())) {
-                others.add(member.getKey());
-            }
-        }
-        final List<Decision> result = new ArrayList<>();
-        for(final InstanceKey key : apart) {
-            for(final InstanceKey other : others) {
-                result.add(new Decision(Decision.Kind.DISTINCT, key, other, note));
-            }
-        }
-        //both sides may have been declared the same only by way of the other one
-        for(final Decision decision : earlier) {
-            if(decision.getKind()==Decision.Kind.SAME
-                    && (apart.contains(decision.getFirst()) && others.contains(decision.getSecond())
-                        || others.contains(decision.getFirst()) && apart.contains(decision.getSecond()))) {
-                result.addAll(same(others, decision.getNote(), earlier));
-                result.addAll(same(apart, decision.getNote(), earlier));
-                break;
-            }
-        }
-        return result;
-    }
-
-    /** @return whether it was stored, else the user was told why */
-    private boolean decide(final List<Decision> withdrawn, final List<Decision> added) {
-        try {
-            project.decide(withdrawn, added);
-            return true;
-        } catch(final SQLException ex) {
-            JOptionPane.showMessageDialog(this, SqlExceptions.describe(ex),
-                    "Storing the decision failed", JOptionPane.ERROR_MESSAGE);
-            return false;
-        }
+    private static Set<InstanceKey> keysOf(final Entity entity) {
+        return Decisions.keysOf(Collections.singleton(entity));
     }
 
     public void separateSelected() {
@@ -1045,12 +924,10 @@ public class GraphPanel extends JPanel {
             return;
         }
         final Entity entity = selection.get(0);
-        final Confirmed<SeparatePanel.Separation> separation =
-                SeparatePanel.showDialog(this, project.getSchema(), entity);
-        if(separation.isPresent()) {
-            decide(Collections.<Decision>emptyList(), separate(entity, separation.get().getApart(),
-                    separation.get().getNote(), project.getDecisions()));
-        }
+        final SeparatePanel panel = new SeparatePanel(project.getSchema(), entity);
+        Storing.storeEntered(this, DECIDING_FAILED, () -> EditorDialog.showEditDialog(this, "Separate " + entity, panel),
+                separation -> project.decide(Collections.<Decision>emptyList(), Decisions.separate(entity,
+                        separation.getApart(), separation.getNote(), project.getDecisions())));
     }
 
 
@@ -1060,7 +937,7 @@ public class GraphPanel extends JPanel {
     }
 
     private static String keyLink(final String kind, final InstanceKey key, final String text) {
-        return link(kind + ":" + key.getEvidenceId() + "|" + key.getInstanceId(), text);
+        return link(kind + ":" + key.getPageId() + "|" + key.getInstanceId(), text);
     }
 
     private void onLink(final String href) {
@@ -1088,18 +965,18 @@ public class GraphPanel extends JPanel {
     }
 
     private static String evidenceLink(final Member member) {
-        return keyLink("evidence", member.getKey(), member.getEvidence().toString());
+        return keyLink("evidence", member.getKey(), member.getPageName());
     }
 
     /** @return the notes of the entity's objects with their evidence, empty if there are none */
-    private static String notes(final Entity entity) {
+    private String notes(final Entity entity) {
         final StringBuilder html = new StringBuilder();
         for(final Member member : entity.getMembers()) {
             final String note = member.getInstance().getNote();
             if(note != null) {
                 html.append("<li>").append(noteHtml(note)).append(" <font color=\"#777777\">(")
-                    .append(evidenceLink(member)).append(", ")
-                    .append(keyLink("note", member.getKey(), "edit")).append(")</font>");
+                    .append(evidenceLink(member))
+                    .append(isViewing() ? "" : ", " + keyLink("note", member.getKey(), "edit")).append(")</font>");
             }
         }
         return html.length()==0 ? "" : "<b>Notes</b><ul>" + html + "</ul>";
@@ -1138,8 +1015,7 @@ public class GraphPanel extends JPanel {
                     final InstanceKey target = link.getFirst().getTarget(attribute);
                     values.add(escape(attribute) + " " + (target!=null
                             ? keyLink("entity", target, graph.getEntity(target).toString())
-                            : "<b>" + escape(Describer.formatValue(
-                                    link.getFirst().getInstance().get(attribute))) + "</b>"));
+                            : "<b>" + escape(link.getFirst().getInstance().get(attribute).toString()) + "</b>"));
                 }
                 return html.append(" agree on ").append(values).toString();
             }
@@ -1155,26 +1031,18 @@ public class GraphPanel extends JPanel {
         }
     }
 
-    /** @return the member of the entity stated in the evidence */
-    private static InstanceKey memberIn(final Entity entity, final Evidence evidence) {
-        for(final Member member : entity.getMembers()) {
-            if(member.getEvidence() == evidence) {
-                return member.getKey();
+    /** @return a link to each of the pages, where they state the entity */
+    private static String stating(final Entity entity, final List<Page> pages) {
+        final StringJoiner links = new StringJoiner(", ", " <font color=\"#777777\">(", ")</font>");
+        for(final Page page : pages) {
+            for(final Member member : entity.getMembers()) {
+                if(member.getPage() == page) {
+                    links.add(evidenceLink(member));
+                    break;
+                }
             }
         }
-        return entity.getKey();
-    }
-
-    private static String stating(final Entity entity, final List<Evidence> evidence) {
-        final StringBuilder html = new StringBuilder(" <font color=\"#777777\">(");
-        for(int i=0; i<evidence.size(); ++i) {
-            if(i > 0) {
-                html.append(", ");
-            }
-            html.append(keyLink("evidence", memberIn(entity, evidence.get(i)),
-                    evidence.get(i).toString()));
-        }
-        return html.append(")</font>").toString();
+        return links.toString();
     }
 
     private String details(final List<Entity> selection) {
@@ -1183,7 +1051,7 @@ public class GraphPanel extends JPanel {
             html.append("<b>").append(selection.size()).append(" entities selected</b><ul>");
             for(final Entity entity : selection) {
                 html.append("<li>").append(keyLink("entity", entity.getKey(), entity.toString()))
-                    .append(stating(entity, entity.getEvidence()));
+                    .append(stating(entity, entity.getPages()));
             }
             html.append("</ul>");
         } else if(selection.size() == 1) {
@@ -1194,7 +1062,7 @@ public class GraphPanel extends JPanel {
                 .append(count(entity.getMembers().size(), "object", "objects"))
                 .append(" in ").append(entity.getEvidence().size()).append(" evidence");
             if(entity.hasConflict()) {
-                html.append(" &ndash; <font color=\"#be0000\">the evidence conflicts</font>");
+                html.append(" &ndash; <font color=\"" + CONFLICT_HTML + "\">the evidence conflicts</font>");
             }
             html.append("<table cellspacing=\"0\" cellpadding=\"2\">");
             for(int f=0; f<attributes.size(); ++f) {
@@ -1211,10 +1079,10 @@ public class GraphPanel extends JPanel {
                         html.append("<br>");
                     }
                     final StatedValue value = values.get(i);
-                    html.append(conflict ? "<font color=\"#be0000\">" : "")
+                    html.append(conflict ? "<font color=\"" + CONFLICT_HTML + "\">" : "")
                         .append(escape(value.toString()))
                         .append(conflict ? "</font>" : "")
-                        .append(stating(entity, value.getEvidence()));
+                        .append(stating(entity, value.getPages()));
                 }
                 for(int i=0; i<targets.size(); ++i) {
                     if(i>0 || !values.isEmpty()) {
@@ -1222,7 +1090,7 @@ public class GraphPanel extends JPanel {
                     }
                     html.append("&rarr; ").append(keyLink("entity", targets.get(i).getKey(),
                             targets.get(i).toString()))
-                        .append(stating(entity, entity.getReferenceEvidence(f, targets.get(i))));
+                        .append(stating(entity, entity.getReferencePages(f, targets.get(i))));
                 }
                 html.append("</td></tr>");
             }
@@ -1246,9 +1114,8 @@ public class GraphPanel extends JPanel {
             html.append("<b>Objects</b><ul>");
             for(final Member member : entity.getMembers()) {
                 html.append("<li>").append(evidenceLink(member))
-                    .append(": ").append(escape(Describer.summary(
-                            project.getSchema(), member.getInstance())));
-                if(member.getInstance().getNote() == null) {
+                    .append(": ").append(escape(member.describe(project.getSchema())));
+                if(member.getInstance().getNote()==null && !isViewing()) {
                     html.append(" <font color=\"#777777\">(").append(keyLink("note", member.getKey(), "add note"))
                         .append(")</font>");
                 }

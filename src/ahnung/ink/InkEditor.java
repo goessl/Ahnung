@@ -4,6 +4,7 @@ import ahnung.Help;
 import ahnung.ModalFrame;
 import ahnung.Question;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -19,6 +20,8 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import javax.swing.ActionMap;
 import javax.swing.BorderFactory;
@@ -56,7 +59,7 @@ import javax.swing.undo.UndoableEdit;
  *
  * <pre>
  * InkEditor editor = new InkEditor(owner, image, settings, "birth of #1 Person", ink, others, visible);
- * editor.setVisible(true);
+ * editor.showModal();
  * if(editor.isConfirmed()) {
  *     ink = editor.getInk();
  * }
@@ -84,7 +87,7 @@ public class InkEditor extends ModalFrame {
     private ValueSource wandSource;
     /** Created on first use, keeps its state when closed. */
     private RegionsDialog regionsDialog;
-    /** Hints & results of the tools. */
+    /** Hints and results of the tools. */
     private final JLabel status = new JLabel(" ");
 
     private final JButton undoButton = Ribbon.command("Undo", ToolIcon.UNDO);
@@ -100,6 +103,7 @@ public class InkEditor extends ModalFrame {
     /** The diameter on a logarithmic scale. */
     private final JSlider diameterSlider = new JSlider(0, 100);
 
+    private BiPredicate<? super Component, Ink> confirmation = (window, marked) -> true;
     private boolean confirmed = false;
 
 
@@ -296,6 +300,14 @@ public class InkEditor extends ModalFrame {
     }
 
 
+
+    /**
+     * @param confirmation Asked at OK if the ink was changed, with this window
+     *        and the ink marked, {@code null} if none: if not, it stays open.
+     */
+    public void setConfirmation(final BiPredicate<? super Component, Ink> confirmation) {
+        this.confirmation = Objects.requireNonNull(confirmation);
+    }
 
     /** @return If OK was chosen. */
     public boolean isConfirmed() {
@@ -587,7 +599,7 @@ public class InkEditor extends ModalFrame {
     }
 
     private void confirm() {
-        if(!isIdle()) {
+        if(!isIdle() || !ink.contentEquals(inkBefore) && !confirmation.test(this, getInk())) {
             return;
         }
         confirmed = true;

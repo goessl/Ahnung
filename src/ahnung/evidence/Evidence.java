@@ -1,78 +1,66 @@
 package ahnung.evidence;
 
-import ahnung.schema.Primitive;
-import betterswing.blobs.ImmutableFileBlob;
+import ahnung.ink.Ink;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.UUID;
 
 
 
 /**
- * An image of a record, e.g. a church book's page, with its name, what it is (an
- * evidence type), the values it states about itself (of its type's attributes,
- * e.g. the page, and of its own ones), a note and the objects deduced from it.
+ * What knowledge is deduced from: a {@link Page}, e.g. a photograph, or a
+ * {@link Document} of several pages, e.g. a church book. Both have what
+ * they are (an evidence type), the values they state about themselves (of
+ * their type's attributes, e.g. the parish, and of their own ones) with the ink
+ * stating them where it was marked, and a note. None of these is required. A
+ * {@link #NAME} or {@link #FILE_NAME} among the attributes is their title.
  * <p>
- * Immutable. Values are String, Long or LocalDate, missing ones are left
- * out. The note is any text for the user, it states nothing. The id is stable
- * across edits, so manual merge decisions survive them. New evidence has a
- * random id until the database assigns one.
+ * Immutable. Values are texts, missing ones are left out, and so is the ink
+ * of attributes without a value. The note is any text for the user, it states
+ * nothing. The id is stable across edits, so manual merge decisions survive
+ * them. New evidence has a random id until the database assigns one.
  */
-public final class Evidence {
+public abstract class Evidence {
+
+    /** The attribute that is the title, if there is one. */
+    public static final String NAME = "name";
+    /** The attribute with the name of a page's image file: the title if there is no {@link #NAME}. */
+    public static final String FILE_NAME = "filename";
 
     private final String id;
-    private final String name;
-    private final Image image;
     private final String type;
-    private final Map<String, Object> values;
+    private final Map<String, String> values;
     private final String note;
-    private final Snippet snippet;
 
 
-
-    /** New evidence of a file: its name and image, no type, no objects. */
-    public Evidence(final ImmutableFileBlob file) throws NullPointerException {
-        this(UUID.randomUUID().toString(), file.getFileName(), Image.of(file),
-                null, Collections.<String, Object>emptyMap(), Snippet.EMPTY);
-    }
-
-    /** Evidence without a note. */
-    public Evidence(final String id, final String name, final Image image,
-                    final String type, final Map<String, ?> values, final Snippet snippet)
-            throws NullPointerException, IllegalArgumentException {
-        this(id, name, image, type, values, null, snippet);
-    }
 
     /**
-     * @param name nullable
      * @param type its evidence type, null if it has none
      * @param values attribute name to value, null values are left out
      * @param note any text of the user, null if none
-     * @throws IllegalArgumentException if a value is neither String, Long nor LocalDate
      */
-    public Evidence(final String id, final String name, final Image image,
-                    final String type, final Map<String, ?> values, final String note,
-                    final Snippet snippet) throws NullPointerException, IllegalArgumentException {
+    Evidence(final String id, final String type, final Map<String, String> values, final String note)
+            throws NullPointerException {
         this.id = Objects.requireNonNull(id);
-        this.name = name;
-        this.image = Objects.requireNonNull(image);
         this.type = type;
-        final Map<String, Object> copy = new LinkedHashMap<>();
-        for(final Map.Entry<String, ?> entry : values.entrySet()) {
-            final Object value = entry.getValue();
-            if(value == null) {
-                continue;
-            }
-            if(Primitive.ofValue(value) == null) {
-                throw new IllegalArgumentException("Unsupported value " + value);
-            }
-            copy.put(Objects.requireNonNull(entry.getKey()), value);
-        }
+        final Map<String, String> copy = new LinkedHashMap<>(values);
+        copy.values().removeIf(Objects::isNull);
+        copy.keySet().forEach(Objects::requireNonNull);
         this.values = Collections.unmodifiableMap(copy);
         this.note = note;
-        this.snippet = Objects.requireNonNull(snippet);
+    }
+
+    /** @return the ink without null and that of attributes without a value */
+    <T> Map<String, T> ofValues(final Map<String, T> ink) {
+        final Map<String, T> copy = new LinkedHashMap<>();
+        for(final Map.Entry<String, T> entry : ink.entrySet()) {
+            if(entry.getValue()!=null && values.containsKey(entry.getKey())) {
+                copy.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return copy;
     }
 
 
@@ -81,23 +69,45 @@ public final class Evidence {
         return id;
     }
 
-    /** @return e.g. the file name, nullable */
-    public String getName() {
-        return name;
-    }
-
-    public Image getImage() {
-        return image;
-    }
-
     /** @return its evidence type, null if it has none */
     public String getType() {
         return type;
     }
 
     /** @return attribute name to value: its type's in their order, then its own */
-    public Map<String, Object> getValues() {
+    public Map<String, String> getValues() {
         return values;
+    }
+
+    /** @return the attribute whose value is its title: the name, else the file name; null if it has neither */
+    public String getTitleAttribute() {
+        for(final String attribute : new String[]{NAME, FILE_NAME}) {
+            final String value = values.get(attribute);
+            if(value!=null && !value.trim().isEmpty()) {
+                return attribute;
+            }
+        }
+        return null;
+    }
+
+    /** @return its name, else its file name; null if it has neither */
+    public String getTitle() {
+        final String attribute = getTitleAttribute();
+        return attribute!=null ? values.get(attribute) : null;
+    }
+
+    /** @return its title, else its attributes' values, else its type; null if it has none of them */
+    public String getLabel() {
+        final String title = getTitle(), described = title!=null ? title : Describer.values(this);
+        return !described.trim().isEmpty() ? described : type;
+    }
+
+    /** @return what it is for the user, e.g. "page" */
+    public abstract String getNoun();
+
+    /** @return what to call it for the user if it's known which one is meant: its label, else e.g. "the page" */
+    public String getMention() {
+        return Objects.toString(getLabel(), "the " + getNoun());
     }
 
     /** @return any text of the user, null if none */
@@ -105,48 +115,77 @@ public final class Evidence {
         return note;
     }
 
-    /** @return the objects deduced from it */
-    public Snippet getSnippet() {
-        return snippet;
-    }
+    /** @return a document's pages in their order, or the page itself */
+    public abstract List<Page> getPages();
 
-    /** @param id e.g. the one the database assigned on storing */
-    public Evidence withId(final String id) throws NullPointerException {
-        return new Evidence(id, name, image, type, values, note, snippet);
-    }
+    /** @return itself, followed by its pages if it's a document: all with a type and values */
+    public abstract List<Evidence> getParts();
 
-    /** @param name nullable */
-    public Evidence withName(final String name) {
-        return new Evidence(id, name, image, type, values, note, snippet);
-    }
+    /** @return attribute name to the ink stating its value and the page it's on, for those marked */
+    public abstract Map<String, PageInk> getPageInk();
 
-    public Evidence withImage(final Image image) throws NullPointerException {
-        return new Evidence(id, name, image, type, values, note, snippet);
+    /** @return attribute name to the ink on the page stating its own value, not the page's */
+    public Map<String, Ink> getInkOn(final Page page) {
+        return PageInk.on(getPageInk(), page.getId());
     }
 
     /**
+     * @param id a page's id
+     * @return the page, null if it hasn't got it
+     */
+    public Page getPage(final String id) {
+        for(final Page page : getPages()) {
+            if(page.getId().equals(id)) {
+                return page;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @param part itself or one of its pages
+     * @return what to call it for the user, a document's page with the
+     *         document, e.g. "Taufbuch 1820 › 12.jpg", or "page 2 of a
+     *         document" if neither has a label
+     */
+    public String nameOf(final Evidence part) {
+        if(part == this) {
+            return toString();
+        }
+        final String label = getLabel(), name = shortNameOf(part);
+        return label!=null ? label + " › " + name : part.getLabel()!=null ? name : name + " of " + this;
+    }
+
+    /** @return what to call one of its pages where the document is known, e.g. "12.jpg", or "page 2" without label */
+    public String shortNameOf(final Evidence page) {
+        final String label = page.getLabel();
+        return label!=null ? label : "page " + (getPages().indexOf(page) + 1);
+    }
+
+
+
+    /**
+     * The ink of the attributes still having a value stays.
+     *
      * @param type nullable evidence type
      * @param values the values of its type's attributes and of its own
      */
-    public Evidence withType(final String type, final Map<String, ?> values)
-            throws NullPointerException, IllegalArgumentException {
-        return new Evidence(id, name, image, type, values, note, snippet);
-    }
+    public abstract Evidence withType(String type, Map<String, String> values) throws NullPointerException;
+
+    /**
+     * @param ink attribute name to the ink stating its value, of all marked;
+     *        that on other pages is left out
+     */
+    public abstract Evidence withPageInk(Map<String, PageInk> ink) throws NullPointerException;
 
     /** @param note null for none */
-    public Evidence withNote(final String note) {
-        return new Evidence(id, name, image, type, values, note, snippet);
-    }
-
-    public Evidence withSnippet(final Snippet snippet) throws NullPointerException {
-        return new Evidence(id, name, image, type, values, note, snippet);
-    }
+    public abstract Evidence withNote(String note);
 
 
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, image, type, values, note, snippet);
+        return Objects.hash(id, type, values, note);
     }
 
     @Override
@@ -159,16 +198,14 @@ public final class Evidence {
         }
         final Evidence other = (Evidence)obj;
         return id.equals(other.id)
-                && Objects.equals(name, other.name)
-                && image.equals(other.image)
                 && Objects.equals(type, other.type)
                 && values.equals(other.values)
-                && Objects.equals(note, other.note)
-                && snippet.equals(other.snippet);
+                && Objects.equals(note, other.note);
     }
 
+    /** @return what to call it for the user within a text: its {@link #getLabel label}, else e.g. "a page" */
     @Override
     public String toString() {
-        return Objects.toString(name, "<unnamed>");
+        return Objects.toString(getLabel(), "a " + getNoun());
     }
 }

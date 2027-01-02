@@ -1,14 +1,16 @@
 package ahnung.graph;
 
 import ahnung.evidence.Evidence;
+import ahnung.evidence.Page;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.function.Function;
 
 
 
@@ -22,8 +24,8 @@ public final class Entity {
     private final List<String> attributes;
     private final List<Member> members;
     private final List<List<StatedValue>> values;
-    /** per attribute: the referenced entities, with the evidence stating so */
-    private final List<Map<Entity, List<Evidence>>> references = new ArrayList<>();
+    /** per attribute: the referenced entities, with the pages stating so */
+    private final List<Map<Entity, List<Page>>> references = new ArrayList<>();
     private final List<Link> links;
 
 
@@ -40,10 +42,10 @@ public final class Entity {
         }
     }
 
-    void addReference(final int attribute, final Entity target, final Evidence evidence) {
-        final List<Evidence> stating = references.get(attribute).computeIfAbsent(target, k -> new ArrayList<>());
-        if(!stating.contains(evidence)) {
-            stating.add(evidence);
+    void addReference(final int attribute, final Entity target, final Page page) {
+        final List<Page> stating = references.get(attribute).computeIfAbsent(target, k -> new ArrayList<>());
+        if(!stating.contains(page)) {
+            stating.add(page);
         }
     }
 
@@ -87,8 +89,7 @@ public final class Entity {
 
     /**
      * @param attribute attribute index
-     * @return distinct String, Long and LocalDate values, more than one only after
-     *         manual merges, empty if unknown or a reference
+     * @return distinct texts, more than one only after manual merges, empty if unknown or a reference
      */
     public List<StatedValue> getValues(final int attribute) {
         return Collections.unmodifiableList(values.get(attribute));
@@ -114,15 +115,6 @@ public final class Entity {
     }
 
     /**
-     * @param attribute nullable attribute name
-     * @return the referenced entity, null if unknown or not a reference
-     */
-    public Entity getReference(final String attribute) {
-        final int index = indexOf(attribute);
-        return index>=0 ? getReference(index) : null;
-    }
-
-    /**
      * @param attribute attribute index
      * @return the referenced entities: one, more than one only after manual
      *         merges of what refers to different things, empty if unknown
@@ -134,9 +126,9 @@ public final class Entity {
     /**
      * @param attribute attribute index
      * @param target one of its {@link #getReferences}
-     * @return the evidence stating this reference
+     * @return the pages stating this reference
      */
-    public List<Evidence> getReferenceEvidence(final int attribute, final Entity target) {
+    public List<Page> getReferencePages(final int attribute, final Entity target) {
         return Collections.unmodifiableList(references.get(attribute).get(target));
     }
 
@@ -174,30 +166,68 @@ public final class Entity {
     }
 
     /**
-     * @return distinct evidence of the members, in order
+     * @return distinct evidence of the members as listed, pages or the
+     *         documents they are in, in order
      */
     public List<Evidence> getEvidence() {
-        final Set<Evidence> evidence = new LinkedHashSet<>();
-        for(final Member member : members) {
-            evidence.add(member.getEvidence());
-        }
-        return new ArrayList<>(evidence);
+        return distinct(Member::getEvidence);
     }
 
-    public boolean contains(final String evidenceId) {
+    /** @return distinct pages of the members, in order */
+    public List<Page> getPages() {
+        return distinct(Member::getPage);
+    }
+
+    /** The members are in evidence order: the same is one after the other. */
+    private <E extends Evidence> List<E> distinct(final Function<Member, E> of) {
+        final List<E> result = new ArrayList<>();
         for(final Member member : members) {
-            if(member.getEvidence().getId().equals(evidenceId)) {
-                return true;
+            final E evidence = of.apply(member);
+            if(result.isEmpty() || result.get(result.size() - 1)!=evidence) {
+                result.add(evidence);
             }
         }
-        return false;
+        return result;
     }
 
     /**
-     * @return the values except references in attribute order, several of
-     *         one joined by '|', maybe empty
+     * An entity without texts of its own is described by what it refers to: an
+     * event by its date and place.
+     *
+     * @return its texts in attribute order, e.g. "Paul Huber", else those of
+     *         the entities it refers to, e.g. "1820 1 2, St. Andrä"; several
+     *         of one attribute joined by '|', maybe empty
      */
     public String getLabel() {
+        return getLabel(Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    /** @param described the entities described already: they may refer to each other */
+    private String getLabel(final Set<Entity> described) {
+        described.add(this);
+        final String texts = getTexts();
+        if(!texts.trim().isEmpty()) {
+            return texts;
+        }
+        final StringJoiner joiner = new StringJoiner(", ");
+        for(final Map<Entity, List<Page>> targets : references) {
+            final StringJoiner alternatives = new StringJoiner("|");
+            alternatives.setEmptyValue("");
+            for(final Entity target : targets.keySet()) {
+                final String label = described.contains(target) ? "" : target.getLabel(described);
+                if(!label.isEmpty()) {
+                    alternatives.add(label);
+                }
+            }
+            if(alternatives.length() > 0) {
+                joiner.add(alternatives.toString());
+            }
+        }
+        return joiner.toString();
+    }
+
+    /** @return the values except references, several of one attribute joined by '|' */
+    private String getTexts() {
         final StringJoiner joiner = new StringJoiner(" ");
         for(int i=0; i<values.size(); ++i) {
             final List<StatedValue> list = values.get(i);

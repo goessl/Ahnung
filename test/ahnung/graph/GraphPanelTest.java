@@ -3,9 +3,9 @@ package ahnung.graph;
 import ahnung.Project;
 import ahnung.Search;
 import ahnung.db.AhnungDatabase;
-import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
 import ahnung.evidence.NoteArea;
+import ahnung.evidence.Page;
 import ahnung.evidence.Reference;
 import ahnung.evidence.Snippet;
 import betterswing.blobs.ImmutableFileBlob;
@@ -37,7 +37,7 @@ public class GraphPanelTest {
             final Map<String, Object> paul = new HashMap<>();
             paul.put("forename", "Paul");
             paul.put("birth", new Reference(2));
-            project.addEvidence(new Evidence(new ImmutableFileBlob("a", new byte[]{1}))
+            project.addEvidence(new Page(new ImmutableFileBlob("a", new byte[]{1}))
                     .withSnippet(new Snippet(Arrays.asList(new Instance(1, "Person", paul),
                             new Instance(2, "Event", Collections.singletonMap("place", "Paulsdorf"))))));
 
@@ -81,7 +81,7 @@ public class GraphPanelTest {
                 final Map<String, Object> paul = new HashMap<>();
                 paul.put("forename", "Paul");
                 paul.put("surname", surname);
-                project.addEvidence(new Evidence(new ImmutableFileBlob(surname, new byte[]{1}))
+                project.addEvidence(new Page(new ImmutableFileBlob(surname, new byte[]{1}))
                         .withSnippet(new Snippet(Collections.singletonList(new Instance(1, "Person", paul)))));
             }
             final GraphPanel[] panel = new GraphPanel[1];
@@ -91,9 +91,15 @@ public class GraphPanelTest {
             });
             assertEquals(1, matches(panel[0]));
 
-            SwingUtilities.invokeAndWait(() -> panel[0].storeNote(1, 1, "seen in the index too"));
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    project.setNote(new InstanceKey(project.getEvidence().get(1).getId(), 1), "seen in the index too");
+                } catch(final SQLException ex) {
+                    throw new AssertionError(ex);
+                }
+            });
             assertEquals("seen in the index too",
-                    project.getEvidence().get(1).getSnippet().getInstances().get(0).getNote());
+                    ((Page)project.getEvidence().get(1)).getSnippet().getInstances().get(0).getNote());
             assertEquals("a note changes no match", 1, matches(panel[0]));
 
             note(panel[0], "another trade");
@@ -148,7 +154,7 @@ public class GraphPanelTest {
                 final Map<String, Object> person = new HashMap<>();
                 person.put("forename", name.split(" ")[0]);
                 person.put("surname", name.split(" ")[1]);
-                project.addEvidence(new Evidence(new ImmutableFileBlob(name, new byte[]{1}))
+                project.addEvidence(new Page(new ImmutableFileBlob(name, new byte[]{1}))
                         .withSnippet(new Snippet(Collections.singletonList(new Instance(1, "Person", person)))));
             }
             final GraphPanel[] panel = new GraphPanel[1];
@@ -167,8 +173,58 @@ public class GraphPanelTest {
                 assertNull(note(panel[0]).get());
                 list.setSelectedIndex(0);
                 assertEquals("look at the index", note(panel[0]).get());
+                assertEquals("not stored yet", Collections.singletonList(undecided(list, 0)),
+                        panel[0].getUndecidedNotes());
+                list.setSelectedIndex(1);
+                assertEquals("also while another one is shown", 1, panel[0].getUndecidedNotes().size());
+            });
+            decide(panel[0], "Different");
+            assertEquals(1, matches(panel[0]));
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue("stored", panel[0].getUndecidedNotes().isEmpty());
                 panel[0].setProject(null);
             });
+        }
+    }
+
+    private static String undecided(final JList<?> matches, final int row) {
+        final PossibleMatch match = (PossibleMatch)matches.getModel().getElementAt(row);
+        return match.getFirst() + " / " + match.getSecond() + ": look at the index";
+    }
+
+    /** Opening another database changes everything at once: that's one graph, laid out completely. */
+    @Test
+    public void openingMergesOnce() throws Exception {
+        final int[] merges = new int[1];
+        try(final Project project = new Project() {
+            @Override
+            public KnowledgeGraph merge() {
+                ++merges[0];
+                return super.merge();
+            }
+        }) {
+            final AhnungDatabase database = new AhnungDatabase(DriverManager.getConnection(
+                    "jdbc:hsqldb:mem:graphpanelopening;shutdown=true", "SA", ""), "test");
+            database.insert(new Page(new ImmutableFileBlob("a", new byte[]{1})).withSnippet(new Snippet(
+                    Collections.singletonList(new Instance(1, "Person", Collections.singletonMap("forename", "Paul"))))), 0);
+            SwingUtilities.invokeAndWait(() -> {
+                new GraphPanel().setProject(project);
+                merges[0] = 0;
+                try {
+                    project.open(database);
+                } catch(final SQLException ex) {
+                    throw new AssertionError(ex);
+                }
+            });
+            SwingUtilities.invokeAndWait(() -> assertEquals(1, merges[0]));
+            SwingUtilities.invokeAndWait(() -> {
+                try {
+                    project.setNote(new InstanceKey(project.getEvidence().get(0).getId(), 1), "changed");
+                } catch(final SQLException ex) {
+                    throw new AssertionError(ex);
+                }
+            });
+            SwingUtilities.invokeAndWait(() -> assertEquals("shown again after a change", 2, merges[0]));
         }
     }
 

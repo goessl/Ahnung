@@ -24,7 +24,7 @@ import javax.swing.JTextField;
 /** The program's version, author and page, for the Help menu and the reports. */
 public final class About {
 
-    public static final String VERSION = "0.9.1";
+    public static final String VERSION = "0.9.2";
     /** Name and version. */
     public static final String TITLE = "Ahnung v" + VERSION;
     public static final String AUTHOR = "Sebastian Gössl";

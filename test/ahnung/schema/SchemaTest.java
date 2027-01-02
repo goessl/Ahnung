@@ -2,17 +2,18 @@ package ahnung.schema;
 
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
 import ahnung.evidence.Reference;
 import ahnung.evidence.Snippet;
 import ahnung.graph.Decision;
 import ahnung.graph.Merger;
+import ahnung.matricula.MatriculaOnline;
 import betterswing.blobs.ImmutableFileBlob;
 import java.awt.Color;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -44,16 +45,18 @@ public class SchemaTest {
         return null;
     }
 
-    static Map<String, Object> values(final Object... pairs) {
-        final Map<String, Object> map = new LinkedHashMap<>();
+    /** @param <V> String for evidence, Object for objects: they have references too */
+    @SuppressWarnings("unchecked")
+    static <V> Map<String, V> values(final Object... pairs) {
+        final Map<String, V> map = new LinkedHashMap<>();
         for(int i=0; i<pairs.length; i+=2) {
-            map.put((String)pairs[i], pairs[i+1]);
+            map.put((String)pairs[i], (V)pairs[i+1]);
         }
         return map;
     }
 
-    private static Evidence evidence(final String name) {
-        return new Evidence(new ImmutableFileBlob(name, new byte[0]));
+    private static Page evidence(final String name) {
+        return new Page(new ImmutableFileBlob(name, new byte[0]));
     }
 
 
@@ -61,23 +64,30 @@ public class SchemaTest {
     @Test
     public void genealogySchemaFile() throws IOException, SchemaException {
         final Schema schema = SchemaFiles.read(new File("schemas/genealogy.schema"));
-        assertEquals("the first four colours are theirs", "[Person, Event, Location, Marriage]", names(schema.getObjectTypes()).toString());
+        assertEquals("[Person, Event, Location, Marriage, Date, Address]", names(schema.getObjectTypes()).toString());
         final Type person = schema.getObjectType("Person");
         assertEquals("Person: forename, middlename, surname, birth → Event, death → Event,"
                 + " father → Person, mother → Person", person.describe());
         assertEquals("Person", person.getAttribute("father").getValueType());
         assertFalse(person.getAttribute("forename").isReference());
-        assertFalse(person.getAttribute("forename").isRequired());
-        assertEquals(Primitive.TEXT, person.getAttribute("forename").getPrimitive());
         assertTrue(person.getAttribute("birth").isReference());
-        assertNull(person.getAttribute("birth").getPrimitive());
-        assertEquals(Primitive.DATE, schema.getObjectType("Event").getAttribute("timestamp").getPrimitive());
+        assertEquals("Event: timestamp → Date, location → Location, address → Address",
+                schema.getObjectType("Event").describe());
+        for(final String part : new String[]{"year", "month", "day", "hour", "minute"}) {
+            assertEquals("two things in one year aren't one", "Text~ " + part,
+                    schema.getObjectType("Date").getAttribute(part).toString());
+        }
+        assertEquals("Address: street, number (not identifying), city (not identifying)",
+                schema.getObjectType("Address").describe());
         assertEquals("Marriage: event → Event, groom → Person (identifying), bride → Person (identifying)",
                 schema.getObjectType("Marriage").describe());
 
-        assertEquals("[MatriculaOnline]", names(schema.getEvidenceTypes()).toString());
-        assertEquals("MatriculaOnline: url*", schema.getEvidenceType("MatriculaOnline").describe());
-        assertNull("separate from the object types", schema.getObjectType("MatriculaOnline"));
+        assertEquals("[MatriculaOnlineBook, MatriculaOnlinePage]", names(schema.getEvidenceTypes()).toString());
+        assertEquals("MatriculaOnlineBook: name, parish, signature",
+                schema.getEvidenceType("MatriculaOnlineBook").describe());
+        assertEquals("MatriculaOnlinePage: url, pagina", schema.getEvidenceType("MatriculaOnlinePage").describe());
+        assertSame("Matricula scans fit", schema, MatriculaOnline.withEvidenceType(schema));
+        assertNull("separate from the object types", schema.getObjectType("MatriculaOnlinePage"));
         assertNull(schema.getEvidenceType(null));
     }
 
@@ -91,12 +101,17 @@ public class SchemaTest {
                         gramps.getObjectType(type.getName()).getAttribute(attribute.getName()));
             }
         }
-        assertEquals(genealogy.getEvidenceType("MatriculaOnline"), gramps.getEvidenceType("MatriculaOnline"));
+        for(final Type type : genealogy.getEvidenceTypes()) {
+            for(final Attribute attribute : type.getAttributes()) {
+                assertEquals(type.getName(), attribute,
+                        gramps.getEvidenceType(type.getName()).getAttribute(attribute.getName()));
+            }
+        }
         assertEquals(gramps, Schema.parseText(gramps.toText()));
     }
 
     /**
-     * Objects agreeing on a text, number or date are merged with all they refer to:
+     * Objects agreeing on a text are merged with all they refer to:
      * only persons may have such values and refer to persons, else e.g. all
      * weavers with compatible names would be one.
      */
@@ -116,24 +131,25 @@ public class SchemaTest {
                     new Instance(2, "Occupation", values("person", new Reference(1), "trade", new Reference(3),
                             "event", new Reference(4))),
                     new Instance(3, "Trade", values("name", "Weber")),
-                    new Instance(4, "Event", values("timestamp", LocalDate.of(1880, 12, 31), "location", new Reference(5))),
+                    new Instance(4, "Event", values("timestamp", new Reference(8), "location", new Reference(5))),
                     new Instance(5, "Location", values("name", "Leibnitz", "kind", "town", "partOf", new Reference(6))),
                     new Instance(6, "Location", values("name", "Steiermark", "kind", "country")),
                     new Instance(7, "Residence", values("person", new Reference(1), "location", new Reference(5),
-                            "event", new Reference(4)))))));
+                            "event", new Reference(4))),
+                    new Instance(8, "Date", values("year", "1880", "month", "12", "day", "31"))))));
         }
         final Map<String, Integer> counts = new TreeMap<>();
         Merger.merge(gramps, evidence, Collections.<Decision>emptyList()).getEntities()
                 .forEach(entity -> counts.merge(entity.getType(), 1, Integer::sum));
-        assertEquals("{Event=1, Location=2, Occupation=2, Person=2, Residence=2, Trade=1}", counts.toString());
+        assertEquals("{Date=2, Event=2, Location=2, Occupation=2, Person=2, Residence=2, Trade=1}", counts.toString());
     }
 
-    /** An approximate date or a cause of death many share doesn't make their events one. */
+    /** A date or a cause of death many share doesn't make their events one. */
     @Test
     public void grampsSchemaFileKeepsEventsApart() throws IOException, SchemaException {
         final Schema gramps = SchemaFiles.read(new File("schemas/gramps.schema"));
         for(final Attribute attribute : gramps.getObjectType("Event").getAttributes()) {
-            assertNotEquals(attribute.toString(), Primitive.TEXT, attribute.getPrimitive());
+            assertTrue(attribute.toString(), attribute.isReference());
         }
 
         final List<Evidence> evidence = new ArrayList<>();
@@ -146,12 +162,13 @@ public class SchemaTest {
                     new Instance(3, "Period", values("name", "about 1850"))))));
             evidence.add(evidence("register " + forename).withId("register " + forename).withSnippet(new Snippet(Arrays.asList(
                     new Instance(1, "Person", person),
-                    new Instance(2, "Event", values("timestamp", LocalDate.of(year++, 3, 3)))))));
+                    new Instance(2, "Event", values("timestamp", new Reference(3))),
+                    new Instance(3, "Date", values("year", Integer.toString(year++), "month", "3", "day", "3"))))));
         }
         final Map<String, Integer> counts = new TreeMap<>();
         Merger.merge(gramps, evidence, Collections.<Decision>emptyList()).getEntities()
                 .forEach(entity -> counts.merge(entity.getType(), 1, Integer::sum));
-        assertEquals("{Event=2, Period=1, Person=2}", counts.toString());
+        assertEquals("{Date=2, Event=2, Period=1, Person=2}", counts.toString());
     }
 
     private static boolean refersTo(final String target, final Type from, final Schema schema, final Set<String> seen) {
@@ -174,9 +191,9 @@ public class SchemaTest {
     @Test
     public void exportedFilesAreImportedTheSame() throws IOException, SchemaException {
         final Schema schema = Schema.of(
-                Schema.parse("type Letter { Text! sender, Date written } type Person { Text name }", "").getEvidenceTypes(),
+                Schema.parse("type Letter { Text sender, Text written } type Person { Text name }", "").getEvidenceTypes(),
                 Schema.parse("type Person { Text größe, Person father } type evidence { Text type }").getObjectTypes());
-        assertEquals("evidence type Letter { Text! sender, Date written }\n"
+        assertEquals("evidence type Letter { Text sender, Text written }\n"
                 + "evidence type Person { Text name }\n\n"
                 + "type Person { Text größe, Person father }\n"
                 + "type evidence { Text type }\n", schema.toText());
@@ -238,7 +255,7 @@ public class SchemaTest {
 
     @Test
     public void bothKindsInAnyOrder() throws SchemaException {
-        final Schema schema = Schema.parseText("type A { B b } evidence type A { Text! x } type B { } evidence\ntype C { }");
+        final Schema schema = Schema.parseText("type A { B b } evidence type A { Text x } type B { } evidence\ntype C { }");
         assertEquals("[A, B]", names(schema.getObjectTypes()).toString());
         assertEquals("[A, C]", names(schema.getEvidenceTypes()).toString());
     }
@@ -247,8 +264,8 @@ public class SchemaTest {
     public void errorsInSchemaFilesHaveTheirPosition() {
         final Map<String, String> errors = new LinkedHashMap<>();
         errors.put("type A { }\nevidence type B { Txt x }", "Line 2, column 19: Unknown value type 'Txt'");
-        errors.put("evidence type B { Text! x }\ntype A { Txt x }", "Line 2, column 10: Unknown value type 'Txt'");
-        errors.put("type A { Text! x }", "Line 1, column 14: Attributes of object types can't be required");
+        errors.put("evidence type B { Text x }\ntype A { Txt x }", "Line 2, column 10: Unknown value type 'Txt'");
+        errors.put("evidence type A { Text! x }", "Line 1, column 23: Unexpected character '!'");
         errors.put("type A { B b }\nevidence type B { }", "Line 1, column 10: Unknown value type 'B'");
         errors.put("evidence type B { }\nevidence type B { }", "Line 2, column 15: Type 'B' is defined twice");
         errors.put("evidence B { }", "Line 1, column 10: Expected 'type' but found 'B'");
@@ -265,44 +282,36 @@ public class SchemaTest {
     }
 
     @Test
-    public void evidenceTypesWithRequiredAttributes() throws SchemaException {
+    public void evidenceTypesHaveTexts() throws SchemaException {
         final Schema schema = Schema.parse(
-                "type Letter { Text! sender Date ! written; Text place }",
+                "type Letter { Text sender Text written; Text place }",
                 "type Person { Text name }");
         final Type letter = schema.getEvidenceType("Letter");
         assertEquals(1, schema.getEvidenceTypes().size());
-        assertTrue(letter.getAttribute("sender").isRequired());
-        assertTrue(letter.getAttribute("written").isRequired());
-        assertEquals(Primitive.DATE, letter.getAttribute("written").getPrimitive());
-        assertFalse(letter.getAttribute("place").isRequired());
-        assertEquals("type Letter { Text! sender, Date! written, Text place }", letter.toString());
-        assertEquals("sender*", letter.getAttribute("sender").describe());
-        assertNotEquals(new Attribute("x", "Text", true), new Attribute("x", "Text"));
+        assertEquals("type Letter { Text sender, Text written, Text place }", letter.toString());
+        assertEquals("sender", letter.getAttribute("sender").describe());
         //both texts are kept as written
         assertEquals("type Person { Text name }", schema.getObjectTypesText());
         assertNotEquals(schema, Schema.parse("", "type Person { Text name }"));
         assertEquals(schema, Schema.parse(schema.getEvidenceTypesText(), schema.getObjectTypesText()));
-        assertEquals(Collections.singletonList(letter.getAttribute("written")),
-                letter.getMissing(values("sender", "Maria", "place", " ")));
     }
 
     @Test
     public void evidenceTypeErrors() {
-        assertTrue(parseError("type A { Text! x }").getMessage().contains("can't be required"));
         final SchemaException reference = parseError("type A { Person p } type Person { }", "");
-        assertTrue(reference.getMessage(), reference.getMessage().contains("evidence types are Text, Number or Date"));
+        assertTrue(reference.getMessage(), reference.getMessage().contains("evidence types are Text"));
         assertEquals(10, reference.getColumn());
-        final SchemaException nameless = parseError("type A { Text! }", "");
+        final SchemaException nameless = parseError("type A { Text }", "");
         assertTrue(nameless.getMessage(), nameless.getMessage().contains("an attribute name"));
     }
 
     @Test
     public void evidenceKeepsItsValuesWhateverTheTypes() throws SchemaException {
-        final Schema schema = Schema.parse("type Letter { Text! sender, Date written }", "");
-        final Evidence letter = evidence("l.png").withType("Letter",
+        final Schema schema = Schema.parse("type Letter { Text sender, Text written }", "");
+        final Page letter = evidence("l.png").withType("Letter",
                 values("place", "Graz", "written", "1890", "sender", "Maria"));
-        final Evidence will = evidence("w.png").withType("Will", values("testator", "Paul"));
-        final Evidence plain = evidence("p.png");
+        final Page will = evidence("w.png").withType("Will", values("testator", "Paul"));
+        final Page plain = evidence("p.png");
         final List<Evidence> evidence = Arrays.asList(letter, will, plain);
 
         final List<String> problems = SchemaMigration.check(schema, evidence);
@@ -310,7 +319,7 @@ public class SchemaTest {
         assertTrue(problems.get(0), problems.get(0).contains("Will"));
         final List<Evidence> fitted = SchemaMigration.apply(schema, evidence);
         assertEquals("Letter", fitted.get(0).getType());
-        assertEquals("the type's in its order, then its own; text stays text",
+        assertEquals("the type's in its order, then its own",
                 Arrays.asList("sender", "written", "place"), new ArrayList<>(fitted.get(0).getValues().keySet()));
         assertEquals(letter.getValues(), fitted.get(0).getValues());
         assertNull(fitted.get(1).getType());
@@ -319,31 +328,17 @@ public class SchemaTest {
         assertTrue(SchemaMigration.check(schema, fitted).isEmpty());
 
         //in the type's order
-        final Evidence dated = evidence("d.png").withType("Letter",
-                values("written", LocalDate.of(1890, 1, 2), "sender", "Maria"));
-        final Evidence ordered = SchemaMigration.conform(schema, dated, null);
+        final Page dated = evidence("d.png").withType("Letter",
+                values("written", "1890", "sender", "Maria"));
+        final Page ordered = (Page)SchemaMigration.conform(schema, dated);
         assertEquals(Arrays.asList("sender", "written"), new ArrayList<>(ordered.getValues().keySet()));
-        assertSame(ordered, SchemaMigration.conform(schema, ordered, null));
-
-        //missing required values can't be made up: reported, not dropped
-        final Evidence unsigned = letter.withType("Letter", values("sender", "  "));
-        assertTrue(SchemaMigration.check(schema, Collections.singletonList(unsigned)).isEmpty());
-        assertEquals(1, SchemaMigration.incomplete(schema, Collections.singletonList(unsigned)).size());
-        assertEquals("sender", SchemaMigration.missing(schema, unsigned).get(0).getName());
-        assertTrue(SchemaMigration.missing(schema, fitted.get(0)).isEmpty());
-        assertTrue(SchemaMigration.missing(schema, plain).isEmpty());
+        assertSame(ordered, SchemaMigration.conform(schema, ordered));
     }
 
     @Test
-    public void evidenceValuesAreNoReferences() {
+    public void missingEvidenceValuesAreLeftOut() {
         assertEquals("without a type too", values("page", "12"),
                 evidence("e.png").withType(null, values("page", "12")).getValues());
-        try {
-            evidence("e.png").withType("Letter", values("sender", new Reference(1)));
-            fail("evidence values are no references");
-        } catch(final IllegalArgumentException ex) {
-            //expected
-        }
         assertEquals(values("page", "12"),
                 evidence("e.png").withType("Letter", values("page", "12", "book", null)).getValues());
     }
@@ -364,14 +359,14 @@ public class SchemaTest {
 
     @Test
     public void typesMayBeUsedBeforeDefinition() throws SchemaException {
-        final Schema schema = Schema.parse("type Person { Event birth } type Event { Date timestamp }");
+        final Schema schema = Schema.parse("type Person { Event birth } type Event { Date timestamp } type Date { }");
         assertEquals("Event", schema.getObjectType("Person").getAttribute("birth").getValueType());
     }
 
     @Test
     public void keywordNamesAnAttribute() throws SchemaException {
-        final Schema schema = Schema.parse("type Event { Text type, Date timestamp }");
-        assertEquals(Primitive.TEXT, schema.getObjectType("Event").getAttribute("type").getPrimitive());
+        final Schema schema = Schema.parse("type Event { Text type, Text timestamp }");
+        assertFalse(schema.getObjectType("Event").getAttribute("type").isReference());
     }
 
     @Test
@@ -391,7 +386,7 @@ public class SchemaTest {
     @Test
     public void errors() {
         assertTrue(parseError("type A { } type A { }").getMessage().contains("defined twice"));
-        assertTrue(parseError("type A { Text x, Date x }").getMessage().contains("defined twice"));
+        assertTrue(parseError("type A { Text x, Text x }").getMessage().contains("defined twice"));
         assertTrue(parseError("type Text { }").getMessage().contains("reserved"));
         assertTrue(parseError("type type { }").getMessage().contains("reserved"));
         assertTrue(parseError("type A { Text x").getMessage().contains("the end"));
@@ -407,7 +402,7 @@ public class SchemaTest {
     @Test
     public void objectTypesNeverChangeObjects() throws SchemaException {
         final Schema schema = Schema.parse(
-                "type Person { Text forename, Event birth } type Event { Date timestamp }");
+                "type Person { Text forename, Event birth } type Event { Date timestamp } type Date { }");
         final Map<String, Object> person = new HashMap<>();
         person.put("forename", "Paul");
         person.put("surname", "Huber");             //not in the type
@@ -415,7 +410,7 @@ public class SchemaTest {
         final Map<String, Object> event = new HashMap<>();
         event.put("timestamp", "about 2000");       //another value type than the type's
         event.put("place", new Reference(3));
-        final Evidence evidence = evidence("e.png").withSnippet(new Snippet(Arrays.asList(
+        final Page evidence = evidence("e.png").withSnippet(new Snippet(Arrays.asList(
                 new Instance(1, "Person", person),
                 new Instance(2, "Event", event),
                 new Instance(3, "Place"))));        //not in the schema
@@ -427,7 +422,7 @@ public class SchemaTest {
     @Test
     public void typeOrderFirst() throws SchemaException {
         final Schema schema = Schema.parse("type Person { Text forename, Text surname, Event birth }"
-                + " type Event { Date timestamp }");
+                + " type Event { Text timestamp }");
         assertEquals(Arrays.asList("forename", "surname", "religion", "godfather"),
                 schema.inTypeOrder("Person", Arrays.asList("religion", "surname", "godfather", "forename")));
         assertEquals(Arrays.asList("b", "a"), schema.inTypeOrder("Place", Arrays.asList("b", "a")));
@@ -435,7 +430,7 @@ public class SchemaTest {
 
     @Test
     public void names() {
-        for(final String name : new String[]{"Person", "birthPlace", "_x", "Straße", "a1"}) {
+        for(final String name : new String[]{"Person", "birthPlace", "_x", "Straße", "a1", "Number", "Date"}) {
             assertTrue(name, Schema.isTypeName(name));
             assertTrue(name, Schema.isAttributeName(name));
         }
@@ -443,43 +438,15 @@ public class SchemaTest {
             assertFalse(name, Schema.isTypeName(name));
             assertFalse(name, Schema.isAttributeName(name));
         }
-        for(final String name : new String[]{"Text", "Number", "Date", "type"}) {
+        for(final String name : new String[]{"Text", "type"}) {
             assertFalse(name, Schema.isTypeName(name));
             assertTrue(name, Schema.isAttributeName(name));
         }
     }
 
     @Test
-    public void numbers() throws SchemaException {
-        final Schema schema = Schema.parse("type Census { Number! page }", "type Person { Number~ age, Number number }");
-        assertEquals("type Person { Number~ age, Number number }", schema.getObjectTypesText());
-        assertEquals("age (number) (not identifying)",
-                schema.getObjectType("Person").getAttribute("age").describe());
-        assertEquals("number (number)", schema.getObjectType("Person").getAttribute("number").describe());
-        assertEquals("page (number)*", schema.getEvidenceType("Census").getAttribute("page").describe());
-        assertEquals(schema.toText(), Schema.parseText(schema.toText()).toText());
-        assertTrue(parseError("type Number { Text name }").getMessage(),
-                parseError("type Number { Text name }").getMessage().contains("Number"));
-    }
-
-    @Test
-    public void primitives() {
-        assertEquals(Primitive.TEXT, Primitive.of("Text"));
-        assertNull(Primitive.of("String"));
-        assertEquals(Primitive.NUMBER, Primitive.of("Number"));
-        assertEquals(Primitive.NUMBER, Primitive.ofValue(12L));
-        assertNull("only long", Primitive.ofValue(12));
-        assertFalse(new Attribute("n", "Number").accepts("12"));
-        assertEquals(Primitive.DATE, Primitive.ofValue(LocalDate.of(1900, 1, 1)));
-        assertNull(Primitive.ofValue(new Reference(1)));
-        assertTrue(new Attribute("d", "Date").accepts(LocalDate.of(1900, 1, 1)));
-        assertFalse(new Attribute("d", "Date").accepts("1900"));
-        assertTrue(new Attribute("p", "Person").accepts(new Reference(1)));
-    }
-
-    @Test
     public void attributesThatDontIdentify() throws SchemaException {
-        final Schema schema = Schema.parse("type Person { Text name, Text~ religion, Date ~ seen, Person father }");
+        final Schema schema = Schema.parse("type Person { Text name, Text~ religion, Text ~ seen, Person father }");
         final Type person = schema.getObjectType("Person");
         assertTrue(person.getAttribute("name").isIdentifying());
         assertFalse(person.getAttribute("religion").isIdentifying());
@@ -487,7 +454,7 @@ public class SchemaTest {
         assertNotEquals(new Attribute("religion", "Text"), person.getAttribute("religion"));
         assertEquals("Text~ religion", person.getAttribute("religion").toString());
         assertEquals("religion (not identifying)", person.getAttribute("religion").describe());
-        assertEquals("type Person { Text name, Text~ religion, Date~ seen, Person father }\n",
+        assertEquals("type Person { Text name, Text~ religion, Text~ seen, Person father }\n",
                 Schema.of(schema.getEvidenceTypes(), schema.getObjectTypes()).toText());
 
         //references the other way round

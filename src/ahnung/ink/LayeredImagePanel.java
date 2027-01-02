@@ -105,7 +105,7 @@ public class LayeredImagePanel extends JPanel {
         CANVAS.setRGB(0, 0, 0xFFFFFF);
     }
 
-    /** Steps for zooming in & out, continued by doubling/halving beyond. */
+    /** Steps for zooming in and out, continued by doubling/halving beyond. */
     private static final double[] ZOOM_LEVELS = {
         1.0/32, 1.0/24, 1.0/16, 1.0/12, 1.0/8, 1.0/6, 1.0/4, 1.0/3, 1.0/2, 2.0/3,
         1,
@@ -149,7 +149,7 @@ public class LayeredImagePanel extends JPanel {
     private final List<Layer> layers = new ArrayList<>();
     private final PropertyChangeListener layerListener = this::layerChanged;
 
-    /** If the image is fitted into the view; {@link #zoom} & the centre are ignored then. */
+    /** If the image is fitted into the view; {@link #zoom} and the centre are ignored then. */
     private boolean fit = true;
     /**
      * Requested zoom factor if not {@link #fit}. The effective zoom
@@ -670,7 +670,7 @@ public class LayeredImagePanel extends JPanel {
     /**
      * @return The larger of {@link #MAX_ZOOM} and fitting the image into the
      *         view, but the zoomed image at most {@link #MAX_DRAW_LENGTH}
-     *         pixels long (huge images). Depends on the image & view size.
+     *         pixels long (huge images). Depends on the image and view size.
      */
     public double getMaxZoom() {
         final double maxZoom = Math.max(MAX_ZOOM, getFitZoom());

@@ -47,7 +47,7 @@ public class WandTool extends SelectionTool {
      * @param values Value per pixel of the image (row by row), as binarised;
      *        asked at every press (should be cached).
      * @param tolerance In [0, {@link #MAX_TOLERANCE}], e.g. a slider's; changed by dragging.
-     * @param status Gets the tolerance & size while dragging.
+     * @param status Gets the tolerance and size while dragging.
      */
     public WandTool(final LayeredImagePanel viewer, final Selection selection, final Supplier<byte[]> values,
             final BoundedRangeModel tolerance, final Consumer<String> status) {

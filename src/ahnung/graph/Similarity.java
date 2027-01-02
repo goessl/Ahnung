@@ -1,8 +1,6 @@
 package ahnung.graph;
 
 import java.text.Normalizer;
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -16,8 +14,8 @@ import java.util.regex.Pattern;
 
 /**
  * Whether two different values may mean the same, misread or spelled another
- * way: "Huber" and "Hueber", "Schmidt" and "Schmid", 12.03.1820 and
- * 17.03.1820. It only suggests, {@link Merger} never merges because of it.
+ * way: "Huber" and "Hueber", "Schmidt" and "Schmid", the days 12 and 17. It
+ * only suggests, {@link Merger} never merges because of it.
  * <p>
  * Values are given normalised, see {@link Merger#normalize}.
  */
@@ -29,8 +27,10 @@ final class Similarity {
     private static final Pattern REPEATED = Pattern.compile("(\\p{L})\\1+");
     /** shorter ones are only similar if they are spelled another way */
     private static final int MIN_LENGTH = 4;
-    /** days between what is easily taken for each other, e.g. birth and baptism */
-    private static final int NEAR_DAYS = 7;
+    /** longer ones are no numbers to count with */
+    private static final Pattern NUMBER = Pattern.compile("s:[0-9]{1,9}");
+    /** between numbers easily taken for each other, e.g. the days of birth and baptism */
+    private static final int NEAR = 7;
 
     /** spellings by normalised text, folding takes long */
     private final Map<String, String> folded = new HashMap<>();
@@ -54,7 +54,7 @@ final class Similarity {
         });
     }
 
-    /** @return whether it's a text or number, not a date */
+    /** @return whether it's a text, not a reference */
     static boolean isText(final String value) {
         return value.startsWith("s:");
     }
@@ -85,13 +85,6 @@ final class Similarity {
         if(a.equals(b)) {
             return true;
         }
-        if(isText(a) != isText(b)) {
-            return false;
-        }
-        return isText(a) ? similarTexts(a, b) : similarDates(a.substring(2), b.substring(2));
-    }
-
-    private boolean similarTexts(final String a, final String b) {
         final String x = fold(a), y = fold(b);
         if(x.isEmpty() || y.isEmpty()) {
             return false;
@@ -106,16 +99,23 @@ final class Similarity {
         return distance(x, y) <= 1;
     }
 
-    private static boolean similarDates(final String a, final String b) {
-        final LocalDate x = LocalDate.parse(a), y = LocalDate.parse(b);
-        if(Math.abs(ChronoUnit.DAYS.between(x, y)) <= NEAR_DAYS) {
+    /**
+     * Too much to suggest something for it alone, house 12 isn't house 13.
+     *
+     * @return whether both are numbers, near each other or with one digit misread
+     */
+    static boolean isNearNumber(final String a, final String b) {
+        if(!NUMBER.matcher(a).matches() || !NUMBER.matcher(b).matches()) {
+            return false;
+        }
+        if(Math.abs(Integer.parseInt(a.substring(2)) - Integer.parseInt(b.substring(2))) <= NEAR) {
             return true;
         }
         int different = Math.abs(a.length() - b.length());
         for(int i=0; i<Math.min(a.length(), b.length()); ++i) {
             different += a.charAt(i)!=b.charAt(i) ? 1 : 0;
         }
-        return different <= 1; //a digit misread
+        return different <= 1;
     }
 
     /** @return letters to add, leave out, replace or swap with the next one to make them equal */

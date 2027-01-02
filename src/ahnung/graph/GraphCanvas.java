@@ -1,7 +1,8 @@
 package ahnung.graph;
 
-import ahnung.evidence.Evidence;
+import ahnung.evidence.Describer;
 import ahnung.evidence.NoteIcon;
+import ahnung.evidence.Page;
 import ahnung.schema.TypeColors;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.TreeMap;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -99,6 +101,10 @@ final class GraphCanvas extends JComponent {
 
 
 
+    //of any look and feel: the boxes keep their size
+    private static final Font VALUE_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 12);
+    private static final Font TITLE_FONT = VALUE_FONT.deriveFont(Font.BOLD);
+    private static final Font LABEL_FONT = VALUE_FONT.deriveFont(11f);
     private static final int MIN_WIDTH = 90, MAX_WIDTH = 300, MAX_VALUE_LENGTH = 40;
     private static final double MIN_SCALE = 0.08, MAX_SCALE = 4;
     /** below it {@link #reveal} zooms in, to read the revealed box */
@@ -111,7 +117,7 @@ final class GraphCanvas extends JComponent {
     private static final Color HIGHLIGHTED = new Color(230, 140, 0);
     private static final Color EDGE = new Color(150, 150, 150);
     private static final Color EDGE_SELECTED = new Color(60, 60, 60);
-    private static final Color CONFLICT = new Color(190, 0, 0);
+    private static final Color CONFLICT = GraphPanel.CONFLICT_COLOR;
     private static final Color TEXT = new Color(50, 50, 50);
     private static final Color MUTED = new Color(110, 110, 110);
     /** the same on a dark header */
@@ -126,10 +132,9 @@ final class GraphCanvas extends JComponent {
     private final List<Edge> edges = new ArrayList<>();
     private final Set<Node> selection = new LinkedHashSet<>();
     private Map<String, Color> typeColors = Collections.emptyMap();
-    private Set<String> highlightedEvidence = Collections.emptySet();
+    private Set<String> highlightedPages = Collections.emptySet();
     /** the entities matching the search, null without search */
     private Set<Entity> matches = null;
-    private boolean badgesShown = true;
     private boolean layered = false, layeredDown = true;
 
     private double scale = 1, offsetX = 0, offsetY = 0;
@@ -153,7 +158,7 @@ final class GraphCanvas extends JComponent {
 
     GraphCanvas(final Callback callback) {
         this.callback = callback;
-        setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12)); //of any look and feel: the boxes keep their size
+        setFont(VALUE_FONT);
         setOpaque(true);
         setBackground(BACKGROUND);
         setFocusable(true);
@@ -218,30 +223,14 @@ final class GraphCanvas extends JComponent {
         repaint();
     }
 
-    /** @param shown whether boxes show how many evidence they merge */
-    void setBadgesShown(final boolean shown) {
-        badgesShown = shown;
-    }
-
     /**
-     * @param layered whether to lay boxes out in layers instead of by forces,
-     *        each box after the ones referencing it: no crossings in small,
-     *        tree-like graphs, and nothing moves while values change
+     * For the objects of one page: lays boxes out in layers instead of by
+     * forces, each box after the ones referencing it: no crossings in small,
+     * tree-like graphs, and nothing moves while values change. How many
+     * evidence they merge isn't shown.
      */
-    void setLayered(final boolean layered) {
-        this.layered = layered;
-    }
-
-    private Font titleFont() {
-        return getFont().deriveFont(Font.BOLD);
-    }
-
-    private Font valueFont() {
-        return getFont();
-    }
-
-    private Font labelFont() {
-        return getFont().deriveFont(getFont().getSize2D() - 1);
+    void setLayered() {
+        layered = true;
     }
 
     private static String shorten(final String s) {
@@ -272,14 +261,16 @@ final class GraphCanvas extends JComponent {
                 node.conflicts.add(entity.hasConflictingValues(f));
             }
         }
-        node.badge = badgesShown ? "×" + entity.getEvidence().size() : "";
+        if(node.lines.isEmpty() && !entity.getLabel().isEmpty()) { //e.g. an event: its date and place
+            node.lines.add(shorten(entity.getLabel()));
+            node.conflicts.add(false);
+        }
+        node.badge = layered ? "" : "×" + entity.getPages().size();
 
-        final FontMetrics title = getFontMetrics(titleFont());
-        final FontMetrics value = getFontMetrics(valueFont());
-        int width = width(entity.getType(), titleFont())
-                + width(node.badge, valueFont()) + 24 + (entity.hasNote() ? NOTE_SIZE + 4 : 0);
+        final FontMetrics title = getFontMetrics(TITLE_FONT), value = getFontMetrics(VALUE_FONT);
+        int width = width(entity.getType(), TITLE_FONT) + width(node.badge, VALUE_FONT) + 24 + (entity.hasNote() ? NOTE_SIZE + 4 : 0);
         for(final String line : node.lines) {
-            width = Math.max(width, width(line, valueFont()) + 14);
+            width = Math.max(width, width(line, VALUE_FONT) + 14);
         }
         node.width = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, width));
         node.height = title.getHeight() + 8
@@ -423,7 +414,7 @@ final class GraphCanvas extends JComponent {
                 break;
             }
         }
-        final Map<Integer, List<Node>> layers = new java.util.TreeMap<>();
+        final Map<Integer, List<Node>> layers = new TreeMap<>();
         for(final Node node : nodes) { //in object order
             layers.computeIfAbsent(depth.get(node), d -> new ArrayList<>()).add(node);
         }
@@ -721,8 +712,9 @@ final class GraphCanvas extends JComponent {
         return result;
     }
 
-    void setHighlightedEvidence(final Set<String> evidenceIds) {
-        highlightedEvidence = new HashSet<>(evidenceIds);
+    /** @param pageIds ids of the pages whose entities are marked */
+    void setHighlightedPages(final Set<String> pageIds) {
+        highlightedPages = new HashSet<>(pageIds);
         repaint();
     }
 
@@ -731,12 +723,7 @@ final class GraphCanvas extends JComponent {
      *        null without search
      */
     void setMatches(final Set<Entity> matches) {
-        if(matches == null) {
-            this.matches = null;
-        } else {
-            this.matches = Collections.newSetFromMap(new IdentityHashMap<>());
-            this.matches.addAll(matches);
-        }
+        this.matches = matches;
         repaint();
     }
 
@@ -745,12 +732,8 @@ final class GraphCanvas extends JComponent {
     }
 
     private boolean isHighlighted(final Node node) {
-        for(final String id : highlightedEvidence) {
-            if(node.entity.contains(id)) {
-                return true;
-            }
-        }
-        return false;
+        return !highlightedPages.isEmpty() && node.entity.getMembers().stream()
+                .anyMatch(member -> highlightedPages.contains(member.getPage().getId()));
     }
 
     private Node nodeAt(final Point p) {
@@ -859,16 +842,20 @@ final class GraphCanvas extends JComponent {
         }
         final StringBuilder html = new StringBuilder("<html><b>")
                 .append(escape(node.entity.toString())).append("</b><br>");
-        final List<Evidence> evidence = node.entity.getEvidence();
-        html.append(GraphPanel.count(node.entity.getMembers().size(), "object", "objects")).append(" from ")
-            .append(evidence.size()).append(" evidence:");
+        html.append(Describer.count(node.entity.getMembers().size(), "object", "objects")).append(" from ")
+            .append(node.entity.getEvidence().size()).append(" evidence:");
         int shown = 0;
-        for(final Evidence ev : evidence) {
+        Page last = null;
+        for(final Member member : node.entity.getMembers()) {
+            if(member.getPage() == last) {
+                continue;
+            }
+            last = member.getPage();
             if(++shown > 12) {
                 html.append("<br>…");
                 break;
             }
-            html.append("<br>• ").append(escape(ev.toString()));
+            html.append("<br>• ").append(escape(member.getPageName()));
         }
         int notes = 0;
         for(final Member member : node.entity.getMembers()) {
@@ -902,11 +889,11 @@ final class GraphCanvas extends JComponent {
         final double left, top, right, bottom;
 
         Paint(final GraphCanvas canvas, final Rectangle clip) {
-            title = canvas.zoomed(canvas.titleFont());
-            value = canvas.zoomed(canvas.valueFont());
-            label = canvas.zoomed(canvas.labelFont());
-            titleMetrics = canvas.getFontMetrics(canvas.titleFont());
-            valueMetrics = canvas.getFontMetrics(canvas.valueFont());
+            title = canvas.zoomed(TITLE_FONT);
+            value = canvas.zoomed(VALUE_FONT);
+            label = canvas.zoomed(LABEL_FONT);
+            titleMetrics = canvas.getFontMetrics(TITLE_FONT);
+            valueMetrics = canvas.getFontMetrics(VALUE_FONT);
             zoomedValueMetrics = canvas.getFontMetrics(value);
             labelMetrics = canvas.getFontMetrics(label);
             text = value.getSize2D() >= 4;

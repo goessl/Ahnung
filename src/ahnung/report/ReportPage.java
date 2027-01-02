@@ -3,8 +3,11 @@ package ahnung.report;
 import ahnung.About;
 import ahnung.db.Stored;
 import ahnung.evidence.Describer;
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
+import ahnung.evidence.PageInk;
 import ahnung.evidence.Reference;
 import ahnung.graph.Decision;
 import ahnung.graph.Entity;
@@ -16,9 +19,7 @@ import ahnung.graph.Merger;
 import ahnung.graph.PossibleMatch;
 import ahnung.graph.StatedValue;
 import ahnung.ink.Ink;
-import ahnung.schema.Attribute;
 import ahnung.schema.Schema;
-import ahnung.schema.SchemaMigration;
 import ahnung.schema.Type;
 import java.awt.Color;
 import java.awt.Rectangle;
@@ -27,6 +28,7 @@ import java.io.Writer;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.IdentityHashMap;
@@ -35,6 +37,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
+
+import static ahnung.evidence.Describer.count;
 
 
 
@@ -42,7 +47,7 @@ import java.util.Objects;
  * Writes the page of a {@link Report}: valid XML too, so it can be read by
  * programs. Everything stored is counted when it's written.
  */
-final class Page {
+final class ReportPage {
 
     private static final String MISSING_TARGET = "<span class=\"conflict\">an object that doesn’t exist</span>";
     /** What created the report, not who found out what is in it. */
@@ -91,7 +96,7 @@ final class Page {
     private final List<Decision> decisions;
     private final KnowledgeGraph graph;
     private final Map<Stored, Integer> stored;
-    private final Map<Evidence, Pictures> pictures;
+    private final Map<Page, Pictures> pictures;
     private final Numbers numbers;
     private final Writer out;
     private final StringBuilder html = new StringBuilder();
@@ -106,9 +111,10 @@ final class Page {
      * @param colors of the types' entities, by type name
      * @param stored how many of each kind the database has
      */
-    Page(final String name, final LocalDateTime created, final Schema schema, final Map<String, Color> colors,
+    ReportPage(final String name, final LocalDateTime created, final Schema schema, final Map<String, Color> colors,
          final List<Evidence> evidence, final List<Decision> decisions, final KnowledgeGraph graph,
-         final Map<Stored, Integer> stored, final Map<Evidence, Pictures> pictures, final Writer out) {
+         final Map<Stored, Integer> stored, final Map<Page, Pictures> pictures, final Numbers numbers,
+               final Writer out) {
         this.name = name;
         this.created = created;
         this.schema = schema;
@@ -118,7 +124,7 @@ final class Page {
         this.graph = graph;
         this.stored = stored;
         this.pictures = pictures;
-        this.numbers = new Numbers(schema, evidence, graph.getEntities());
+        this.numbers = numbers;
         this.out = out;
     }
 
@@ -141,19 +147,15 @@ final class Page {
         return shown.isEmpty() ? "<span class=\"more\">empty text</span>" : text(shown);
     }
 
-    private static String count(final int count, final String one, final String several) {
-        return count + " " + (count==1 ? one : several);
-    }
-
     private static String note(final String note) {
         return "<span class=\"note\">" + text(note) + "</span>";
     }
 
-    private static void count(final Map<Stored, Integer> counts, final Stored kind) {
+    private static void tally(final Map<Stored, Integer> counts, final Stored kind) {
         counts.merge(kind, 1, Integer::sum);
     }
 
-    private Page add(final String part) {
+    private ReportPage add(final String part) {
         html.append(part);
         return this;
     }
@@ -225,13 +227,20 @@ final class Page {
 
 
     private void writeOverview() throws IOException {
-        int conflicts = 0;
+        int conflicts = 0, documents = 0, pages = 0;
+        for(final Evidence e : evidence) {
+            documents += e instanceof Document ? 1 : 0;
+            pages += e instanceof Document ? e.getPages().size() : 0;
+        }
         for(final Entity entity : graph.getEntities()) {
             conflicts += entity.hasConflict() ? 1 : 0;
         }
         add("<h1>").add(text(name)).add("</h1>\n<p class=\"more\">Report of everything in this database, created ")
             .add(TIME.format(created)).add(" with ").add(PROGRAM).add("</p>\n<p>")
-            .add(count(evidence.size(), "piece", "pieces")).add(" of evidence state ")
+            .add(count(evidence.size(), "piece", "pieces")).add(" of evidence")
+            .add(documents==0 ? "" : ", " + (documents==evidence.size() ? "" : "among them ")
+                    + count(documents, "document", "documents") + " with " + count(pages, "page", "pages") + ",")
+            .add(" state ")
             .add(count(graph.getInstanceCount(), "object", "objects")).add(". They describe ")
             .add(count(graph.getEntities().size(), "entity", "entities")).add(conflicts==0 ? ", without conflicts"
                     : ", <span class=\"conflict\">" + conflicts + " with conflicts</span>")
@@ -247,19 +256,21 @@ final class Page {
 
         add("<h3>How to read it</h3>\n<ul>\n")
             .add("<li><b>E12</b> is a piece of evidence, <b>E12 #3</b> the object number 3 it states.</li>\n")
+            .add("<li><b>E12.4</b> is the fourth page of E12, a document of several pages, <b>E12.4 #3</b> an object "
+               + "it states.</li>\n")
             .add("<li><b>Person 7</b> is an entity: the objects of all evidence that are the same.</li>\n")
             .add("<li>Behind every value is the object stating it; the links lead there.</li>\n")
             .add("<li><b>≠</b> is between what contradicts each other.</li>\n</ul>\n");
 
         add("<h3>How objects become entities</h3>\n<ul>\n")
-            .add("<li>Objects are merged if they have the same type, agree on at least one text, number or date, and "
-               + "nothing contradicts, neither in them nor in what they refer to. Upper and lower case and "
-               + "additional spaces don’t matter.</li>\n")
+            .add("<li>Objects are merged if they have the same type, agree on at least one text, and nothing "
+               + "contradicts, neither in them nor in what they refer to. Upper and lower case, additional spaces "
+               + "and zeros before a number don’t matter.</li>\n")
             .add("<li>Agreeing on what is marked with ~ in the schema isn’t enough. References marked with = "
                + "count too: marriages of the same groom are one, unless something contradicts.</li>\n")
             .add("<li>If two objects are the same, so is what they refer to: two persons who are the same have "
                + "one birth.</li>\n")
-            .add("<li>Objects of the same evidence are never merged, and what would fit two entities contradicting "
+            .add("<li>Objects of the same page are never merged, and what would fit two entities contradicting "
                + "each other stays on its own.</li>\n")
             .add("<li>Where merges exclude each other, the evidence listed first counts.</li>\n")
             .add("<li>Decisions made by hand go before all of this. Notes are never compared.</li>\n</ul>\n");
@@ -321,7 +332,7 @@ final class Page {
         String separator = "";
         for(final Member member : entity.getMembers()) {
             add(separator).add(numbers.link(member));
-            count(writtenInEntities, Stored.OBJECTS);
+            tally(writtenInEntities, Stored.OBJECTS);
             separator = ", ";
         }
         add("</p>\n");
@@ -346,7 +357,7 @@ final class Page {
         for(final Member member : entity.getMembers()) {
             if(member.getInstance().getNote() != null) {
                 notes.add(note(member.getInstance().getNote()) + sources(Collections.singletonList(member)));
-                count(writtenInEntities, Stored.OBJECT_NOTES);
+                tally(writtenInEntities, Stored.OBJECT_NOTES);
             }
         }
         writeItems("Notes", notes);
@@ -395,7 +406,7 @@ final class Page {
         for(final Member member : entity.getMembers()) {
             final Object value = member.getInstance().get(attribute);
             if(value instanceof Reference) {
-                references.computeIfAbsent(graph.getEntity(new InstanceKey(member.getEvidence().getId(),
+                references.computeIfAbsent(graph.getEntity(new InstanceKey(member.getPage().getId(),
                         ((Reference)value).getTarget())), k -> new ArrayList<>()).add(member);
             }
         }
@@ -411,14 +422,14 @@ final class Page {
         final boolean conflict = entity.hasConflict(index);
         final List<String> result = new ArrayList<>();
         for(final StatedValue value : entity.getValues(index)) {
-            final String shown = Describer.formatValue(value.getValue());
+            final String shown = value.getValue();
             final List<String> sources = new ArrayList<>();
             for(final Member member : value.getMembers()) {
-                final String own = Describer.formatValue(member.getInstance().get(attribute));
+                final String own = member.getInstance().get(attribute).toString();
                 sources.add(numbers.link(member) + (own.equals(shown) ? "" : " written “<span class=\"text\">"
                         + value(own) + "</span>”"));
                 if(count) {
-                    count(writtenInEntities, Stored.VALUES);
+                    tally(writtenInEntities, Stored.VALUES);
                 }
             }
             result.add("<span class=\"text" + (conflict ? " conflict" : "") + "\">" + value(value.toString())
@@ -428,7 +439,7 @@ final class Page {
             result.add("→ " + (target.getKey()==null ? MISSING_TARGET : numbers.link(target.getKey()))
                     + sources(target.getValue()));
             for(int i=0; count && i<target.getValue().size(); ++i) {
-                count(writtenInEntities, Stored.REFERENCES);
+                tally(writtenInEntities, Stored.REFERENCES);
             }
         }
         return result;
@@ -442,8 +453,8 @@ final class Page {
                 for(final String attribute : link.getAttributes()) {
                     final InstanceKey target = link.getFirst().getTarget(attribute);
                     values.add(text(attribute) + " " + (target!=null ? numbers.link(graph.getEntity(target))
-                            : "<i class=\"text\">" + value(Describer.formatValue(
-                                    link.getFirst().getInstance().get(attribute))) + "</i>"));
+                            : "<i class=\"text\">" + value(
+                                    link.getFirst().getInstance().get(attribute).toString()) + "</i>"));
                 }
                 return both + " agree on " + String.join(", ", values);
             }
@@ -492,7 +503,7 @@ final class Page {
 
     private void writeOpenQuestions() throws IOException {
         section("questions", "2. Open questions");
-        final List<String> conflicts = new ArrayList<>(), missing = new ArrayList<>(),
+        final List<String> conflicts = new ArrayList<>(),
                 empty = new ArrayList<>(), untyped = new ArrayList<>(), unknown = new ArrayList<>();
         for(final List<Entity> entities : numbers.getEntities().values()) {
             for(final Entity entity : entities) {
@@ -505,31 +516,18 @@ final class Page {
             }
         }
         for(final Evidence e : evidence) {
-            final String link = numbers.link(e) + ": " + text(e.toString());
-            if(e.getType() == null) {
+            final String link = labelled(numbers.link(e), e);
+            if(e.getType() == null) { //pages of a document needn't have one
                 untyped.add(link);
             }
-            final List<String> names = new ArrayList<>();
-            for(final Attribute attribute : SchemaMigration.missing(schema, e)) {
-                names.add(attribute.getName());
-            }
-            if(!names.isEmpty()) {
-                missing.add(link + ": " + text(String.join(", ", names)));
-            }
-            if(e.getSnippet().isEmpty()) {
+            if(e.getPages().stream().allMatch(page -> page.getSnippet().isEmpty())) {
                 empty.add(link);
+            } else {
+                e.getPages().stream().filter(page -> page.getSnippet().isEmpty()).forEach(
+                        page -> empty.add(labelled(numbers.link(page), e, page)));
             }
-            for(final Instance instance : e.getSnippet().getInstances()) {
-                final String object = numbers.link(new InstanceKey(e.getId(), instance.getId())) + " "
-                        + text(instance.getType());
-                for(final String attribute : instance.getValues().keySet()) {
-                    if(!notInSchema(instance.getType(), attribute).isEmpty()) {
-                        unknown.add(object + ": the attribute " + text(attribute));
-                    }
-                }
-                if(schema.getObjectType(instance.getType()) == null) {
-                    unknown.add(object + ": the type");
-                }
+            for(final Page page : e.getPages()) {
+                findUnknown(page, unknown);
             }
         }
         final List<String> matches = new ArrayList<>();
@@ -543,11 +541,28 @@ final class Page {
         list("Conflicts", "The evidence states different things about the same.", conflicts);
         list("Possible matches", "They may be the same but weren’t merged, the closest first. Of each entity at most "
                 + Merger.MAX_POSSIBLE + " are listed, and none that would fit more others equally well.", matches);
-        list("Missing attributes", "The schema requires them.", missing);
         list("Evidence without type", "", untyped);
         list("Evidence without objects", "Nothing was deduced from it yet.", empty);
         list("Not in the schema", "Objects have what the schema doesn’t define.", unknown);
         flush();
+    }
+
+
+
+    /** Adds what the page's objects have and the schema doesn't. */
+    private void findUnknown(final Page page, final List<String> unknown) {
+        for(final Instance instance : page.getSnippet().getInstances()) {
+            final String object = numbers.link(new InstanceKey(page.getId(), instance.getId())) + " "
+                    + text(instance.getType());
+            for(final String attribute : instance.getValues().keySet()) {
+                if(!notInSchema(instance.getType(), attribute).isEmpty()) {
+                    unknown.add(object + ": the attribute " + text(attribute));
+                }
+            }
+            if(schema.getObjectType(instance.getType()) == null) {
+                unknown.add(object + ": the type");
+            }
+        }
     }
 
 
@@ -566,10 +581,10 @@ final class Page {
             add("<tr id=\"d" + (i + 1) + "\"><th>D" + (i + 1) + "</th><td>").add(object(decision.getFirst()))
                 .add("<br/><b>").add(same ? "is the same as" : "isn’t the same as").add("</b><br/>")
                 .add(object(decision.getSecond()));
-            count(written, Stored.DECISIONS);
+            tally(written, Stored.DECISIONS);
             if(decision.getNote() != null) {
                 add("<br/>").add(note(decision.getNote()));
-                count(written, Stored.DECISION_NOTES);
+                tally(written, Stored.DECISION_NOTES);
             }
             final Entity first = graph.getEntity(decision.getFirst()), second = graph.getEntity(decision.getSecond());
             add("</td><td>").add(same ? first==second ? "both are " + numbers.link(first)
@@ -584,13 +599,13 @@ final class Page {
 
     /** @return e.g. "E1 #2 Person: Paul Huber" */
     private String object(final InstanceKey key) {
-        final Instance instance = graph.getEntity(key).getMembers().stream()
-                .filter(member -> member.getKey().equals(key)).findFirst().get().getInstance();
-        return numbers.link(key) + " " + text(describe(instance));
+        final Member stating = graph.getEntity(key).getMembers().stream()
+                .filter(member -> member.getKey().equals(key)).findFirst().get();
+        return numbers.link(key) + " " + text(describe(stating.getPage(), stating.getInstance()));
     }
 
-    private String describe(final Instance instance) {
-        final String label = Describer.label(schema, instance);
+    private String describe(final Page page, final Instance instance) {
+        final String label = Describer.label(schema, instance, page.getSnippet()::getInstance);
         return instance.getType() + (label.isEmpty() ? "" : ": " + label);
     }
 
@@ -603,126 +618,180 @@ final class Page {
         } else {
             add("<ul class=\"index\">\n");
             for(final Evidence e : evidence) {
-                add("<li>").add(numbers.link(e)).add(": ").add(text(e.toString())).add("</li>\n");
+                add("<li>").add(labelled(numbers.link(e), e)).add(e instanceof Page ? ""
+                        : " <span class=\"more\">(" + count(e.getPages().size(), "page", "pages") + ")</span>")
+                    .add("</li>\n");
             }
             add("</ul>\n");
         }
         flush();
         for(final Evidence e : evidence) {
-            writeEvidence(e, pictures.get(e));
-            flush();
+            if(e instanceof Document) {
+                writeDocument((Document)e);
+                flush();
+            }
+            for(final Page page : e.getPages()) {
+                writePage(e, page, pictures.get(page));
+                flush();
+            }
         }
     }
 
-    private void writeEvidence(final Evidence e, final Pictures files) {
-        add("<section id=\"").add(numbers.anchor(e)).add("\">\n<h3>").add(numbers.of(e)).add(": ")
-            .add(text(e.toString())).add("</h3>\n");
-        count(written, Stored.EVIDENCE);
+    /** What it is itself; its pages follow. */
+    private void writeDocument(final Document document) {
+        startEvidence(document);
+        final List<String> pages = new ArrayList<>();
+        document.getPages().forEach(page -> pages.add(numbers.link(page)));
+        add("<p class=\"more\">Document of ").add(count(pages.size(), "page", "pages"))
+            .add(pages.isEmpty() ? "" : ": " + String.join(", ", pages)).add("</p>\n");
+        tally(written, Stored.DOCUMENTS);
+        writeDescription(document);
+        add("</section>\n");
+    }
+
+    private void startEvidence(final Evidence e) {
+        add("<section id=\"").add(numbers.anchor(e)).add("\">\n<h3>")
+            .add(labelled(numbers.of(e), e)).add("</h3>\n");
+    }
+
+    /**
+     * @param number of the last evidence
+     * @param evidence it, maybe after the document it's in
+     * @return the number and what to call them, e.g. "E3.5: Taufbuch 1820 ›
+     *         12.jpg"; those without anything are left out, the number tells them
+     */
+    private static String labelled(final String number, final Evidence... evidence) {
+        final String label = Arrays.stream(evidence).map(Evidence::getLabel).filter(Objects::nonNull)
+                .collect(Collectors.joining(" › "));
+        return number + (label.isEmpty() ? "" : ": " + text(label));
+    }
+
+    /** @param e the page itself or the document it's in */
+    private void writePage(final Evidence e, final Page page, final Pictures files) {
+        startEvidence(page);
+        tally(written, Stored.PAGES);
+        if(e != page) {
+            add("<p class=\"more\">Page ").add(numbers.of(page).substring(numbers.of(e).length() + 1))
+                .add(" of the " + e.getPages().size() + " in ").add(labelled(numbers.link(e), e)).add("</p>\n");
+        }
         if(files.file == null) {
             add("<p class=\"more\">Without image</p>\n");
         } else {
             add("<a href=\"").add(files.file).add("\">").add(files.shown==null ? "The image can’t be shown, open the file"
-                    : "<img class=\"scan\" src=\"" + files.shown + "\" alt=\"" + numbers.of(e) + "\"/>").add("</a>\n")
+                    : "<img class=\"scan\" src=\"" + files.shown + "\" alt=\"" + numbers.of(page) + "\"/>").add("</a>\n")
                 .add("<p class=\"more\">").add(files.file).add(files.format==null ? "" : ", " + text(files.format))
                 .add(files.width==0 ? "" : ", " + files.width + " × " + files.height + " pixels")
                 .add(String.format(Locale.ROOT, ", %,d bytes<br/>SHA-256 <span class=\"check\">", files.length))
                 .add(files.sha256).add("</span></p>\n");
-            count(written, Stored.IMAGES);
+            tally(written, Stored.IMAGES);
         }
+        writeDescription(page);
 
-        add("<table>\n<tr><th>Type</th><td>").add(e.getType()==null ? "none" : text(e.getType())).add("</td></tr>\n");
-        if(e.getType() != null) {
-            count(written, Stored.EVIDENCE_TYPES);
-        }
-        for(final Map.Entry<String, Object> entry : e.getValues().entrySet()) {
-            add("<tr><th>").add(text(entry.getKey())).add("</th><td class=\"text\">")
-                .add(value(Describer.formatValue(entry.getValue()))).add("</td></tr>\n");
-            count(written, Stored.EVIDENCE_VALUES);
-        }
-        if(e.getNote() != null) {
-            add("<tr><th>Note</th><td>").add(note(e.getNote())).add("</td></tr>\n");
-            count(written, Stored.EVIDENCE_NOTES);
-        }
-        add("</table>\n");
-        final Type type = e.getType()!=null ? schema.getEvidenceType(e.getType()) : null;
-        writeUnknown(type!=null ? unknown(type, e.getValues()) : Collections.<String>emptyList());
-
-        if(e.getSnippet().isEmpty()) {
+        if(page.getSnippet().isEmpty()) {
             add("<p>Nothing was deduced from it yet.</p>\n");
         }
-        for(final Instance instance : e.getSnippet().getInstances()) {
-            writeObject(e, instance, files);
+        for(final Instance instance : page.getSnippet().getInstances()) {
+            writeObject(page, instance, files);
         }
         add("</section>\n");
     }
 
-    /** @return the attributes of the type without a value */
-    private static List<String> unknown(final Type type, final Map<String, Object> values) {
-        final List<String> unknown = new ArrayList<>();
-        for(final Attribute attribute : type.getAttributes()) {
-            if(values.get(attribute.getName()) == null) {
-                unknown.add(attribute.getName());
-            }
+    /** Type, values with their ink, and note. */
+    private void writeDescription(final Evidence e) {
+        add("<table>\n<tr><th>Type</th><td>").add(e.getType()==null ? "none" : text(e.getType())).add("</td></tr>\n");
+        if(e.getType() != null) {
+            tally(written, Stored.EVIDENCE_TYPES);
         }
-        return unknown;
+        for(final Map.Entry<String, String> entry : e.getValues().entrySet()) {
+            add("<tr><th>").add(text(entry.getKey())).add("</th><td class=\"text\">")
+                .add(value(entry.getValue())).add("</td><td>");
+            tally(written, Stored.EVIDENCE_VALUES);
+            final PageInk ink = e.getPageInk().get(entry.getKey());
+            if(ink != null) {
+                final Page page = e.getPage(ink.getPageId());
+                writeInk(ink.getInk(), pictures.get(page).getInk(e, entry.getKey()));
+                add(e==page ? "" : " <span class=\"more\">on " + numbers.link(page) + "</span>");
+                tally(written, Stored.EVIDENCE_INK);
+            }
+            add("</td></tr>\n");
+        }
+        if(e.getNote() != null) {
+            add("<tr><th>Note</th><td colspan=\"2\">").add(note(e.getNote())).add("</td></tr>\n");
+            tally(written, Stored.EVIDENCE_NOTES);
+        }
+        add("</table>\n");
+        writeUnknown(e.getType()!=null ? schema.getEvidenceType(e.getType()) : null, e.getValues());
     }
 
-    private void writeObject(final Evidence e, final Instance instance, final Pictures files) {
-        final InstanceKey key = new InstanceKey(e.getId(), instance.getId());
+    /** @param type nullable, its attributes without a value are written */
+    private void writeUnknown(final Type type, final Map<String, ?> values) {
+        final List<String> unknown = new ArrayList<>();
+        if(type != null) {
+            type.getAttributes().forEach(attribute -> unknown.add(attribute.getName()));
+            unknown.removeAll(values.keySet());
+        }
+        writeUnknown(unknown);
+    }
+
+    private void writeObject(final Page page, final Instance instance, final Pictures files) {
+        final InstanceKey key = new InstanceKey(page.getId(), instance.getId());
         add("<article class=\"object\" id=\"").add(numbers.anchor(key)).add("\"").add(border(instance.getType()))
-            .add(">\n<h4>").add(numbers.of(e)).add(" #" + instance.getId() + " ").add(text(describe(instance)))
+            .add(">\n<h4>").add(numbers.of(page)).add(" #" + instance.getId() + " ").add(text(describe(page, instance)))
             .add("</h4>\n<p class=\"more\">is ").add(numbers.link(graph.getEntity(key))).add("</p>\n");
-        count(written, Stored.OBJECTS);
+        tally(written, Stored.OBJECTS);
         if(!instance.getValues().isEmpty()) {
             add("<table>\n");
             for(final String attribute : schema.inTypeOrder(instance.getType(), instance.getValues().keySet())) {
-                writeValue(e, instance, attribute, files);
+                writeValue(page, instance, attribute, files);
             }
             add("</table>\n");
         }
-        final Type type = schema.getObjectType(instance.getType());
-        writeUnknown(type!=null ? unknown(type, instance.getValues()) : Collections.<String>emptyList());
+        writeUnknown(schema.getObjectType(instance.getType()), instance.getValues());
         if(instance.getNote() != null) {
             add("<p><b>Note</b> ").add(note(instance.getNote())).add("</p>\n");
-            count(written, Stored.OBJECT_NOTES);
+            tally(written, Stored.OBJECT_NOTES);
         }
         add("</article>\n");
     }
 
-    private void writeValue(final Evidence e, final Instance instance, final String attribute, final Pictures files) {
+    private void writeValue(final Page page, final Instance instance, final String attribute, final Pictures files) {
         final Object value = instance.get(attribute);
         add("<tr><th>").add(text(attribute)).add(notInSchema(instance.getType(), attribute)).add("</th><td>");
         if(value instanceof Reference) {
-            final InstanceKey target = new InstanceKey(e.getId(), ((Reference)value).getTarget());
+            final InstanceKey target = new InstanceKey(page.getId(), ((Reference)value).getTarget());
             add("→ ").add(graph.getEntity(target)==null ? "#" + target.getInstanceId() + ", " + MISSING_TARGET
                     : object(target));
-            count(written, Stored.REFERENCES);
+            tally(written, Stored.REFERENCES);
         } else {
-            add("<span class=\"text\">").add(value(Describer.formatValue(value))).add("</span>");
-            count(written, Stored.VALUES);
+            add("<span class=\"text\">").add(value(value.toString())).add("</span>");
+            tally(written, Stored.VALUES);
         }
         add("</td><td>");
         final Ink ink = instance.getInk().get(attribute);
-        final Pictures.InkFiles pictures = files.getInk(instance, attribute);
-        if(ink!=null && pictures!=null) {
-            final Rectangle bounds = ink.getBounds();
-            add(pictures.cutOut==null ? "" : "<a href=\"" + pictures.cutOut + "\"><img class=\"ink\" src=\""
-                    + pictures.cutOut + "\" alt=\"the writing\"/></a>")
-                .add("<a href=\"").add(pictures.ink).add("\"><img class=\"ink\" src=\"").add(pictures.ink)
-                .add("\" alt=\"the ink\"/></a><br/><span class=\"more\">")
-                .add(bounds.width + " × " + bounds.height + " pixels at " + bounds.x + ", " + bounds.y)
-                .add("</span>");
-            count(written, Stored.INK);
+        if(ink != null) {
+            writeInk(ink, files.getInk(instance, attribute));
+            tally(written, Stored.INK);
         }
         add("</td></tr>\n");
+    }
+
+    /** @param pictures the files of the ink */
+    private void writeInk(final Ink ink, final Pictures.InkFiles pictures) {
+        final Rectangle bounds = ink.getBounds();
+        add(pictures.cutOut==null ? "" : "<a href=\"" + pictures.cutOut + "\"><img class=\"ink\" src=\""
+                + pictures.cutOut + "\" alt=\"the writing\"/></a>")
+            .add("<a href=\"").add(pictures.ink).add("\"><img class=\"ink\" src=\"").add(pictures.ink)
+            .add("\" alt=\"the ink\"/></a><br/><span class=\"more\">")
+            .add(bounds.width + " × " + bounds.height + " pixels at " + bounds.x + ", " + bounds.y)
+            .add("</span>");
     }
 
 
 
     private void writeSchema() throws IOException {
         section("schema", "5. Schema");
-        add("<p>The types of evidence and objects with their attributes. <b>!</b> marks what has to be entered, "
-                + "<b>~</b> texts, numbers and dates that don’t identify, <b>=</b> references that do. The file <a href=\"").add(Report.SCHEMA_FILE).add("\">")
+        add("<p>The types of evidence and objects with their attributes. "
+                + "<b>~</b> marks texts that don’t identify, <b>=</b> references that do. The file <a href=\"").add(Report.SCHEMA_FILE).add("\">")
             .add(Report.SCHEMA_FILE).add("</a> has the same text, it can be imported in Ahnung’s schema editor.</p>\n<pre>")
             .add(text(schema.toText())).add("</pre>\n");
         flush();
@@ -745,14 +814,14 @@ final class Page {
                 : "<b class=\"conflict\">This report isn’t complete.</b>").add("</p>\n");
         final List<String> unshown = new ArrayList<>();
         for(final Evidence e : evidence) {
-            final Pictures files = pictures.get(e);
-            if(files.file!=null && files.shown==null) {
-                unshown.add(numbers.link(e) + ": " + text(Objects.toString(e.getName(), "")));
+            for(final Page page : e.getPages()) {
+                final Pictures files = pictures.get(page);
+                if(files.file!=null && files.shown==null) {
+                    unshown.add(e==page ? labelled(numbers.link(page), page) : labelled(numbers.link(page), e, page));
+                }
             }
         }
-        if(!unshown.isEmpty()) {
-            writeItems("Images that can’t be shown, their files are there", unshown);
-        }
+        writeItems("Images that can’t be shown, their files are there", unshown);
         add("<h3>What isn’t in it</h3>\n<ul>\n")
             .add("<li>Why two objects were <i>not</i> merged: only the <a href=\"#questions\">possible matches</a> and the "
                + "<a href=\"#decisions\">decisions</a> are listed.</li>\n")

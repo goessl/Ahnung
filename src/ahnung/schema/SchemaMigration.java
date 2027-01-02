@@ -1,23 +1,20 @@
 package ahnung.schema;
 
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
+import ahnung.evidence.Page;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.StringJoiner;
 
 
 
 /**
  * Fits evidence to (changed) evidence types. Values are never dropped:
- * evidence types are templates like object types, they only require values.
- * Values of attributes the type hasn't got are the evidence's own, a value
- * that doesn't fit its attribute (e.g. text after it became a date) stays
- * as it is. Evidence of a type the schema hasn't got any more loses its
- * type, its values stay as its own. Missing required values can't be made
- * up: see {@link #incomplete}.
+ * evidence types are templates like object types. Values of attributes the
+ * type hasn't got are the evidence's own. Evidence of a type the schema hasn't
+ * got any more loses its type, its values stay as its own.
  * <p>
  * Objects are never touched.
  */
@@ -29,12 +26,16 @@ public final class SchemaMigration {
     /**
      * @param schema target schema
      * @param evidence evidence to check
-     * @return the evidence that would lose its type, empty if all fits
+     * @return the evidence and pages of documents that would lose their type, for the user; empty if none would
      */
     public static List<String> check(final Schema schema, final List<Evidence> evidence) {
         final List<String> problems = new ArrayList<>();
         for(final Evidence e : evidence) {
-            conform(schema, e, problems);
+            for(final Evidence part : e.getParts()) {
+                if(part.getType()!=null && schema.getEvidenceType(part.getType())==null) {
+                    problems.add(e.nameOf(part) + ": the type " + part.getType() + " is gone, its values stay");
+                }
+            }
         }
         return problems;
     }
@@ -47,57 +48,37 @@ public final class SchemaMigration {
     public static List<Evidence> apply(final Schema schema, final List<Evidence> evidence) {
         final List<Evidence> result = new ArrayList<>();
         for(final Evidence e : evidence) {
-            result.add(conform(schema, e, null));
+            result.add(conform(schema, e));
         }
         return result;
-    }
-
-    /**
-     * @param schema schema the evidence fits
-     * @param evidence evidence to check
-     * @return the evidence missing required values, e.g. because they became
-     *         required, with what is missing
-     */
-    public static List<String> incomplete(final Schema schema, final List<Evidence> evidence) {
-        final List<String> result = new ArrayList<>();
-        for(final Evidence e : evidence) {
-            final List<Attribute> missing = missing(schema, e);
-            if(!missing.isEmpty()) {
-                final StringJoiner names = new StringJoiner(", ");
-                missing.forEach(attribute -> names.add(attribute.getName()));
-                result.add(e + ": " + e.getType() + " without " + names);
-            }
-        }
-        return result;
-    }
-
-    /** @return the required attributes of the evidence's type without value */
-    public static List<Attribute> missing(final Schema schema, final Evidence evidence) {
-        final Type type = schema.getEvidenceType(evidence.getType());
-        return type!=null ? type.getMissing(evidence.getValues()) : Collections.<Attribute>emptyList();
     }
 
     /**
      * @param schema target schema
      * @param evidence evidence to fit
-     * @param problems where to report evidence losing its type, nullable
-     * @return the evidence fitted: without type if its type is unknown, the
-     *         values of its type's attributes first, in their order; the
-     *         evidence itself if it fits
+     * @return the evidence fitted, and a document's pages too: without type if
+     *         its type is unknown, the values of its type's attributes first,
+     *         in their order; the evidence itself if it fits
      */
-    public static Evidence conform(final Schema schema, final Evidence evidence,
-                                   final List<String> problems) {
+    public static Evidence conform(final Schema schema, final Evidence evidence) {
+        if(evidence instanceof Page) {
+            return conformType(schema, evidence);
+        }
+        return ((Document)conformType(schema, evidence)).withPages(page -> (Page)conformType(schema, page));
+    }
+
+    /** @return the evidence with its own type and values fitted */
+    private static Evidence conformType(final Schema schema, final Evidence evidence) {
         if(evidence.getType() == null) {
             return evidence;
         }
         final Type type = schema.getEvidenceType(evidence.getType());
         if(type == null) {
-            report(problems, evidence + ": the type " + evidence.getType() + " is gone, its values stay");
             return evidence.withType(null, evidence.getValues());
         }
-        final Map<String, Object> values = new LinkedHashMap<>();
+        final Map<String, String> values = new LinkedHashMap<>();
         for(final Attribute attribute : type.getAttributes()) {
-            final Object value = evidence.getValues().get(attribute.getName());
+            final String value = evidence.getValues().get(attribute.getName());
             if(value != null) {
                 values.put(attribute.getName(), value);
             }
@@ -105,11 +86,5 @@ public final class SchemaMigration {
         values.putAll(evidence.getValues()); //its own after them
         return new ArrayList<>(values.keySet()).equals(new ArrayList<>(evidence.getValues().keySet()))
                ? evidence : evidence.withType(type.getName(), values);
-    }
-
-    private static void report(final List<String> problems, final String problem) {
-        if(problems != null) {
-            problems.add(problem);
-        }
     }
 }

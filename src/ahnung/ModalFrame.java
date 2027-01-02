@@ -64,17 +64,14 @@ public class ModalFrame extends JFrame {
     private SecondaryLoop loop = null;
 
     /** Drops keys typed before the blocked window lost the focus, e.g. Enter twice. */
-    private final KeyEventDispatcher keyFilter = e -> isBlocked(
-            e.getComponent() instanceof Window ? (Window)e.getComponent()
-            : SwingUtilities.getWindowAncestor(e.getComponent()));
+    private final KeyEventDispatcher keyFilter = e -> isBlocked((Window)SwingUtilities.getRoot(e.getComponent()));
 
 
 
     /** @param parent where it's opened from, null for nowhere */
     public ModalFrame(final Component parent, final String title) {
         super(title);
-        opener = parent==null || parent instanceof Window ? (Window)parent
-                : SwingUtilities.getWindowAncestor(parent);
+        opener = (Window)SwingUtilities.getRoot(parent);
         if(opener != null) {
             setIconImages(opener.getIconImages());
         }

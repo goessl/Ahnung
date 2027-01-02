@@ -27,7 +27,7 @@ public final class Regions {
     private final int width, height;
     /** Runs of row y: [rowStart[y], rowStart[y+1]). */
     private final int[] rowStart;
-    /** Per run: first & last pixel (inclusive), region. */
+    /** Per run: first and last pixel (inclusive), region. */
     private final int[] runStart, runEnd, runLabel;
 
 

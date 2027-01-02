@@ -31,7 +31,7 @@ public class Layer {
     public static final String IMAGE_PROPERTY = "image";
     public static final String VISIBLE_PROPERTY = "visible";
     public static final String OPACITY_PROPERTY = "opacity";
-    /** Fired by {@link #contentChanged()}, with {@code null} as old & new value. */
+    /** Fired by {@link #contentChanged()}, with {@code null} as old and new value. */
     public static final String CONTENT_PROPERTY = "content";
 
     private final PropertyChangeSupport changeSupport = new PropertyChangeSupport(this);

@@ -15,25 +15,23 @@ import java.util.function.Supplier;
 public final class KnowledgeGraph {
 
     public static final KnowledgeGraph EMPTY =
-            new KnowledgeGraph(Collections.<Entity>emptyList(), 0, 0,
+            new KnowledgeGraph(Collections.<Entity>emptyList(), 0,
                                Collections::<PossibleMatch>emptyList);
 
 
 
     private final List<Entity> entities;
     private final Map<InstanceKey, Entity> byKey = new HashMap<>();
-    private final int instanceCount, evidenceCount;
+    private final int evidenceCount;
     /** finds the possible matches when they are needed first, null afterwards */
     private Supplier<List<PossibleMatch>> finder;
     private List<PossibleMatch> possibleMatches = null;
 
 
 
-    KnowledgeGraph(final List<Entity> entities,
-                   final int instanceCount, final int evidenceCount,
+    KnowledgeGraph(final List<Entity> entities, final int evidenceCount,
                    final Supplier<List<PossibleMatch>> finder) {
         this.entities = Collections.unmodifiableList(entities);
-        this.instanceCount = instanceCount;
         this.evidenceCount = evidenceCount;
         this.finder = finder;
         for(final Entity entity : entities) {
@@ -61,7 +59,7 @@ public final class KnowledgeGraph {
      * @return number of instances in all evidence
      */
     public int getInstanceCount() {
-        return instanceCount;
+        return byKey.size();
     }
 
     public int getEvidenceCount() {

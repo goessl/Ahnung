@@ -1,6 +1,7 @@
 package ahnung.evidence;
 
 import betterswing.blobs.ImmutableBlob;
+import java.io.File;
 import java.io.IOException;
 import java.util.Objects;
 
@@ -9,7 +10,8 @@ import java.util.Objects;
 /**
  * The image of an evidence. Stored images are read only when needed, e.g.
  * for a thumbnail or the evidence dialog: a thousand scans don't fit into
- * memory. New images, e.g. a chosen file, are in memory until stored.
+ * memory. New ones are read from their file until they are stored, or are in
+ * memory.
  * <p>
  * Immutable. Images in memory are equal if their bytes are, stored ones if
  * they are the same image of the same store.
@@ -64,6 +66,15 @@ public final class Image {
      */
     public static Image stored(final Store store, final int key) throws NullPointerException {
         return new Image(null, Objects.requireNonNull(store), key);
+    }
+
+    /**
+     * @param file an existing image file
+     * @return an image read from the file when needed
+     */
+    static Image of(final File file) throws NullPointerException {
+        Objects.requireNonNull(file);
+        return stored(key -> new ImmutableBlob(file), 0);
     }
 
 

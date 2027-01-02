@@ -6,8 +6,8 @@ import java.sql.SQLException;
 
 /**
  * Formats {@link SQLException}s the way the JDBC tutorial reports them:
- * every chained exception and cause, each with SQLState, vendor error code
- * and message.
+ * every chained exception and cause, each with message, SQLState and vendor
+ * error code.
  */
 public final class SqlExceptions {
 
@@ -29,9 +29,11 @@ public final class SqlExceptions {
             }
             if(t instanceof SQLException) {
                 final SQLException sql = (SQLException)t;
-                text.append(sql.getMessage())
-                    .append(" (SQLState ").append(sql.getSQLState())
-                    .append(", error code ").append(sql.getErrorCode()).append(')');
+                text.append(sql.getMessage());
+                if(sql.getSQLState() != null) { //it's from the database
+                    text.append(" (SQLState ").append(sql.getSQLState())
+                        .append(", error code ").append(sql.getErrorCode()).append(')');
+                }
             } else {
                 text.append("Cause: ").append(t);
             }

@@ -230,7 +230,7 @@ public final class Thresholder {
      * light and stains across the image in one pass. The window sees the
      * paper around the selection too.
      *
-     * @param window Width & height of the window in pixels, about two to
+     * @param window Width and height of the window in pixels, about two to
      *        three letter heights; made odd, at least 3.
      * @param k Sensitivity, usually 0.1 to 0.5: larger keeps less ink.
      * @param brightForeground See {@link #threshold(int, boolean, Bitmap)}.
@@ -299,7 +299,7 @@ public final class Thresholder {
     /**
      * Otsu's method: the cutoff separating the histogram into two classes
      * with maximal between-class variance. Works well if the histogram is
-     * bimodal (ink & paper peaks).
+     * bimodal (ink and paper peaks).
      *
      * @return The boundary b, a cutoff for {@link #threshold(int, boolean, Bitmap)}:
      *         the lower class is [0, b), the upper [b, 255].

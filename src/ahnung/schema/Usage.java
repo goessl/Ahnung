@@ -2,6 +2,7 @@ package ahnung.schema;
 
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
 import ahnung.evidence.Reference;
 import ahnung.evidence.Snippet;
 import java.util.ArrayList;
@@ -35,31 +36,35 @@ public final class Usage {
     public static Usage ofObjects(final Collection<Evidence> evidence) {
         final Usage usage = new Usage();
         for(final Evidence e : evidence) {
-            for(final Instance instance : e.getSnippet().getInstances()) {
-                usage.add(instance.getType(), instance.getValues(), e.getSnippet());
+            for(final Page page : e.getPages()) {
+                for(final Instance instance : page.getSnippet().getInstances()) {
+                    usage.add(instance.getType(), instance.getValues(), page.getSnippet());
+                }
             }
         }
         return usage;
     }
 
-    /** @return what the evidence itself has: evidence types and their values */
+    /** @return what the evidence itself, and the pages of documents, have: evidence types and their values */
     public static Usage ofEvidence(final Collection<Evidence> evidence) {
         final Usage usage = new Usage();
         for(final Evidence e : evidence) {
-            if(e.getType() != null) {
-                usage.add(e.getType(), e.getValues(), Snippet.EMPTY);
+            for(final Evidence part : e.getParts()) {
+                if(part.getType() != null) {
+                    usage.add(part.getType(), part.getValues(), Snippet.EMPTY);
+                }
             }
         }
         return usage;
     }
 
     /** @param snippet where references point to */
-    private void add(final String type, final Map<String, Object> values, final Snippet snippet) {
+    private void add(final String type, final Map<String, ?> values, final Snippet snippet) {
         types.merge(type, 1, Integer::sum);
         final Map<String, Integer> counts = attributes.computeIfAbsent(type, t -> new LinkedHashMap<>());
         final Map<String, Map<String, Integer>> valueTypeCounts =
                 valueTypes.computeIfAbsent(type, t -> new LinkedHashMap<>());
-        for(final Map.Entry<String, Object> value : values.entrySet()) {
+        for(final Map.Entry<String, ?> value : values.entrySet()) {
             counts.merge(value.getKey(), 1, Integer::sum);
             final Map<String, Integer> byValueType =
                     valueTypeCounts.computeIfAbsent(value.getKey(), a -> new LinkedHashMap<>());
@@ -70,13 +75,13 @@ public final class Usage {
         }
     }
 
-    /** @return Text, Number, Date or the type of the referenced object; null if it isn't there */
+    /** @return Text or the type of the referenced object; null if it isn't there */
     private static String valueTypeOf(final Snippet snippet, final Object value) {
         if(value instanceof Reference) {
             final Instance target = snippet.getInstance(((Reference)value).getTarget());
             return target!=null ? target.getType() : null;
         }
-        return String.valueOf(Primitive.ofValue(value));
+        return Attribute.TEXT;
     }
 
 

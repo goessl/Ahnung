@@ -1,5 +1,7 @@
 package ahnung;
 
+import ahnung.schema.Schema;
+import ahnung.schema.SchemaException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.Test;
@@ -25,5 +27,14 @@ public class HelpTest {
             ++links;
         }
         assertTrue(links > 0);
+    }
+
+    @Test
+    public void theSchemaFileExampleIsOne() throws SchemaException {
+        final Matcher example = Pattern.compile("(?s)<pre>(.*?)</pre>").matcher(Help.text());
+        assertTrue(example.find());
+        final Schema schema = Schema.parseText(example.group(1));
+        assertEquals(2, schema.getEvidenceTypes().size());
+        assertEquals(3, schema.getObjectTypes().size());
     }
 }

@@ -2,6 +2,7 @@ package ahnung.report;
 
 import ahnung.NewFolderChooser;
 import ahnung.Project;
+import ahnung.Storing;
 import ahnung.db.Stored;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -20,8 +21,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
-import java.util.logging.Level;
-import java.util.logging.Logger;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
@@ -39,6 +38,7 @@ import javax.swing.SwingWorker;
 public final class ReportDialog {
 
     private static final String TITLE = "Export report";
+    private static final String FAILED = TITLE + " failed";
 
     /** Chooses the name of the report and where its folder is created. */
     static class Chooser extends NewFolderChooser {
@@ -74,8 +74,7 @@ public final class ReportDialog {
         private volatile boolean cancelled = false;
 
         ProgressDialog(final Component parent, final Path folder) {
-            super(parent instanceof Window ? (Window)parent : SwingUtilities.getWindowAncestor(parent),
-                  TITLE, Dialog.ModalityType.APPLICATION_MODAL);
+            super((Window)SwingUtilities.getRoot(parent), TITLE, Dialog.ModalityType.APPLICATION_MODAL);
             progress.setStringPainted(true);
             progress.setString("");
             progress.setPreferredSize(new Dimension(360, progress.getPreferredSize().height));
@@ -109,7 +108,7 @@ public final class ReportDialog {
             progress.setMaximum(Math.max(all, 1));
             progress.setValue(done);
             if(!cancelled) {
-                progress.setString(done + " of " + all + " evidence");
+                progress.setString(done + " of " + all + " pages");
             }
         }
     }
@@ -129,7 +128,7 @@ public final class ReportDialog {
         try {
             stored = project.getDatabase().count();
         } catch(final SQLException ex) {
-            showError(parent, ex);
+            Storing.showError(parent, FAILED, ex);
             return;
         }
         final List<Stored> missing = write(parent, new Report(project.getDatabase().getName(), project.getSchema(),
@@ -175,7 +174,7 @@ public final class ReportDialog {
             return worker.get();
         } catch(final ExecutionException ex) {
             if(!(ex.getCause() instanceof CancellationException)) {
-                showError(parent, ex.getCause());
+                Storing.showError(parent, FAILED, ex.getCause());
             }
         } catch(final InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -199,13 +198,8 @@ public final class ReportDialog {
             try {
                 Desktop.getDesktop().open((chosen==0 ? folder.resolve(Report.PAGE) : folder).toFile());
             } catch(final IOException | IllegalArgumentException ex) {
-                showError(parent, ex);
+                Storing.showError(parent, "Opening the report failed", ex);
             }
         }
-    }
-
-    private static void showError(final Component parent, final Throwable ex) {
-        Logger.getLogger(ReportDialog.class.getName()).log(Level.SEVERE, null, ex);
-        JOptionPane.showMessageDialog(parent, ex.toString(), TITLE + " failed", JOptionPane.ERROR_MESSAGE);
     }
 }

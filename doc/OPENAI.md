@@ -42,7 +42,9 @@ Ahnung speichert den Schlüssel **unverschlüsselt** in den Java-Einstellungen d
 
 [Schritt für Schritt mit Übungsbild und Screenshots](USAGE.md) zeigt den gesamten Ablauf vom neuen Beleg bis zur Person im Graphen.
 
-Öffne eine Datenbank mit **Open existing…** oder erstelle eine mit **Create new…**. Lade über **File → Add images…** einen Scan oder öffne einen vorhandenen Beleg zur Bearbeitung.
+Öffne eine Datenbank mit **Open existing…** oder erstelle eine mit **Create new…**. Das Startfenster bietet seit Version 0.9.2 zusätzlich **Look at existing…** für den Lesemodus. Die Abbildung oben zeigt noch Version 0.9.1. Im Lesemodus kannst du mit **File → Edit this database** zur Bearbeitung wechseln.
+
+Lade über **File → Add images…** einen Scan oder öffne eine vorhandene Seite per Doppelklick. Klappe mehrseitige Dokumente links mit **▸** auf, um die einzelnen Seiten zu sehen.
 
 ### Einen Abschnitt an die Notiz anhängen
 
@@ -53,11 +55,13 @@ Ahnung speichert den Schlüssel **unverschlüsselt** in den Java-Einstellungen d
    <img src="openai/preview.png" width="584" alt="Vorschau des handgeschriebenen Namens Paul mit Send to OpenAI">
 
 4. Vergleiche die Abschrift mit dem Original. Korrigiere Namen, Jahreszahlen und mit `[?]` markierte Stellen. Auch scheinbar eindeutige Wörter können falsch sein.
-5. Mit **Append to note** hängst du den Text an die bestehende Belegnotiz an. **OK** speichert den Beleg.
+5. Mit **Append to note** hängst du den Text an die Notiz der geöffneten Seite an. Hast du das Dokument selbst geöffnet, verwendet Ahnung das Bild der ausgewählten Seite und ergänzt die Notiz des Dokuments. **OK** speichert die Änderung.
 
 ### Ein einzelnes Textfeld ausfüllen
 
-Klicke beim gewünschten Textfeld eines Objekts auf **✒**. Markiere ein Wort mit **Rectangle** oder **Lasso**. Nur die ausgewählten Pixel werden übernommen, der übrige Bereich wird weiß. Wenn du auch die Tinte markieren möchtest, verwende vor der Abschrift **Detect ink**.
+Klicke neben einem bearbeitbaren Textfeld auf **✒**, etwa bei **forename** einer Person. Bei gesperrten Angaben zum Beleg kannst du mit der Feder nur die Tinte ändern. Um einen gespeicherten Wert von Hand zu korrigieren, klicke links oben auf **✎**.
+
+Markiere ein Wort mit **Rectangle** oder **Lasso**. Nur die ausgewählten Pixel werden übernommen, der übrige Bereich wird weiß. Wenn du auch die Tinte markieren möchtest, verwende vor der Abschrift **Detect ink**.
 
 Klicke auf **Transcribe selection… → Send to OpenAI**. Prüfe und korrigiere den Text. **Replace text and accept ink** ersetzt den bisherigen Feldinhalt und übernimmt die Änderungen an der Tinte. Bei einzeiligen Feldern werden Zeilenumbrüche zu Leerzeichen. Bestätige den Beleg mit **OK**.
 
@@ -68,7 +72,7 @@ Ahnung überträgt den Ausschnitt als PNG mit maximal 2048 Pixeln an der längst
 | Problem | Was du prüfen kannst |
 | --- | --- |
 | Senden ist grau | Ist OpenAI ausgewählt und der Schlüssel gespeichert? |
-| Transcribe selection… ist grau | Ziehe zuerst im Tintenfenster eine Auswahl auf. Die Funktion ist für Textfelder verfügbar. |
+| Transcribe selection… ist grau | Ziehe zuerst im Tintenfenster eine Auswahl auf. Die Funktion ist nur für bearbeitbare Textfelder verfügbar. |
 | Ungültiger Schlüssel (401) | Erstelle bei Bedarf einen neuen Schlüssel und ersetze den bisherigen in Ahnung. |
 | Fehlender Zugriff (403) | Prüfe Projekt, Modellfreigabe und Schreibrecht für Responses. |
 | Anfragelimit oder Guthaben (429) | Prüfe die API-Abrechnung und das Nutzungslimit. Warte bei vielen Anfragen kurz. |

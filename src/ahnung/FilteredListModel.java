@@ -77,29 +77,6 @@ public class FilteredListModel<E> extends AbstractListModel<E> {
         }
     }
 
-    /** @return index in the source of the element shown at the index */
-    public int toSourceIndex(final int index) throws IndexOutOfBoundsException {
-        return shown.get(index);
-    }
-
-    /** @return where the source's element is shown, -1 if filtered out */
-    public int toShownIndex(final int sourceIndex) {
-        final int index = Collections.binarySearch(shown, sourceIndex);
-        return index>=0 ? index : -1;
-    }
-
-    /**
-     * @param indices shown indices
-     * @return the source indices, in the same order
-     */
-    public int[] toSourceIndices(final int[] indices) {
-        final int[] result = new int[indices.length];
-        for(int i=0; i<indices.length; ++i) {
-            result[i] = toSourceIndex(indices[i]);
-        }
-        return result;
-    }
-
 
 
     /** @return how many shown elements are before the source index */

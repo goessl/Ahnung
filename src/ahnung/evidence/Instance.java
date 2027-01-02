@@ -1,7 +1,6 @@
 package ahnung.evidence;
 
 import ahnung.ink.Ink;
-import ahnung.schema.Primitive;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -16,7 +15,7 @@ import java.util.Objects;
  * note.
  * (Java has its Object, so objects are instances here.)
  * <p>
- * Immutable. Values are String, Long, LocalDate or {@link Reference};
+ * Immutable. Values are String or {@link Reference};
  * missing values are left out, they are unknown, and so is the ink of attributes
  * without a value. The id is only unique within its {@link Snippet}. The note
  * is any text for the user, it states nothing.
@@ -80,7 +79,7 @@ public final class Instance {
             if(value == null) {
                 continue;
             }
-            if(Primitive.ofValue(value)==null && !(value instanceof Reference)) {
+            if(!(value instanceof String) && !(value instanceof Reference)) {
                 throw new IllegalArgumentException("Unsupported value " + value);
             }
             copy.put(Objects.requireNonNull(entry.getKey()), value);

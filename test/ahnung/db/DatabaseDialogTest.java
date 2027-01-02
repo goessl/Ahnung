@@ -42,7 +42,7 @@ public class DatabaseDialogTest {
     }
 
     private JFileChooser openChooser() {
-        return new DatabaseDialog.OpenChooser() {
+        return new DatabaseDialog.OpenChooser("Open database") {
             @Override
             protected void refuse(final String message) {
                 messages.add(message);

@@ -2,6 +2,7 @@ package ahnung.graph;
 
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
 import ahnung.evidence.Reference;
 import ahnung.schema.Attribute;
 import ahnung.schema.Schema;
@@ -23,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
+import java.util.function.BiPredicate;
 import java.util.regex.Pattern;
 
 
@@ -50,7 +52,7 @@ import java.util.regex.Pattern;
  *     contradict like all others.</li>
  * <li>They have to be compatible, including everything their references
  *     pull along.</li>
- * <li>Objects of the same evidence are never merged: if the user meant one
+ * <li>Objects of the same page are never merged: if the user meant one
  *     object, they would have used one.</li>
  * <li>{@link Decision.Kind#DISTINCT} decisions are respected.</li>
  * <li>Ambiguity is avoided: a group compatible with two candidates that
@@ -63,8 +65,9 @@ import java.util.regex.Pattern;
  * evidence. Where automatic merges exclude each other, the earlier evidence
  * wins.</p>
  *
- * <p>Strings are compared ignoring case and surrounding/repeated
- * whitespace.</p>
+ * <p>Texts are compared ignoring case, surrounding/repeated whitespace and
+ * leading zeros of numbers. What is known more or less precisely, e.g. a date,
+ * is an object with a text for each part: "1933" fits "1933 7 31".</p>
  *
  * <p>Every merge is remembered as a {@link Link}. What nearly fits is found
  * when asked for: {@link KnowledgeGraph#getPossibleMatches}. Notes are never
@@ -74,6 +77,7 @@ public final class Merger {
 
     private static final String[] NO_VALUES = new String[0];
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Pattern PADDED_NUMBER = Pattern.compile("0+[0-9]+"), LEADING_ZEROS = Pattern.compile("^0+(?=[0-9])");
     private static final String EMPTY_STRING_KEY = "s:";
 
 
@@ -187,36 +191,39 @@ public final class Merger {
         //nodes, their types and attributes
         final Map<String, Integer> typeIndices = new HashMap<>();
         final List<Set<String>> known = new ArrayList<>();
-        final List<Integer> nodeEvidence = new ArrayList<>();
+        final List<Integer> nodePages = new ArrayList<>();
         final List<Integer> nodeTypes = new ArrayList<>();
-        for(int e=0; e<evidence.size(); ++e) {
-            final Evidence ev = evidence.get(e);
-            for(final Instance instance : ev.getSnippet().getInstances()) {
-                Integer typeIndex = typeIndices.get(instance.getType());
-                if(typeIndex == null) {
-                    typeIndex = typeNames.size();
-                    typeIndices.put(instance.getType(), typeIndex);
-                    typeNames.add(instance.getType());
-                    final List<String> names = new ArrayList<>();
-                    final Type objectType = schema.getObjectType(instance.getType());
-                    if(objectType != null) {
-                        for(final Attribute attribute : objectType.getAttributes()) {
-                            names.add(attribute.getName());
+        int pageCount = 0;
+        for(final Evidence ev : evidence) {
+            for(final Page page : ev.getPages()) {
+                for(final Instance instance : page.getSnippet().getInstances()) {
+                    Integer typeIndex = typeIndices.get(instance.getType());
+                    if(typeIndex == null) {
+                        typeIndex = typeNames.size();
+                        typeIndices.put(instance.getType(), typeIndex);
+                        typeNames.add(instance.getType());
+                        final List<String> names = new ArrayList<>();
+                        final Type objectType = schema.getObjectType(instance.getType());
+                        if(objectType != null) {
+                            for(final Attribute attribute : objectType.getAttributes()) {
+                                names.add(attribute.getName());
+                            }
+                        }
+                        attributes.add(names);
+                        known.add(new HashSet<>(names));
+                    }
+                    for(final String attribute : instance.getValues().keySet()) {
+                        if(known.get(typeIndex).add(attribute)) {
+                            attributes.get(typeIndex).add(attribute);
                         }
                     }
-                    attributes.add(names);
-                    known.add(new HashSet<>(names));
+                    final Member member = new Member(ev, page, instance);
+                    nodeByKey.put(member.getKey(), nodes.size());
+                    nodes.add(member);
+                    nodePages.add(pageCount);
+                    nodeTypes.add(typeIndex);
                 }
-                for(final String attribute : instance.getValues().keySet()) {
-                    if(known.get(typeIndex).add(attribute)) {
-                        attributes.get(typeIndex).add(attribute);
-                    }
-                }
-                final Member member = new Member(ev, instance);
-                nodeByKey.put(member.getKey(), nodes.size());
-                nodes.add(member);
-                nodeEvidence.add(e);
-                nodeTypes.add(typeIndex);
+                ++pageCount;
             }
         }
 
@@ -253,17 +260,17 @@ public final class Merger {
                 references[f] = -1;
                 if(value instanceof Reference) {
                     final Integer target = nodeByKey.get(new InstanceKey(
-                            member.getEvidence().getId(),
+                            member.getPage().getId(),
                             ((Reference)value).getTarget()));
                     if(target != null) {
                         references[f] = target;
                     }
                 } else if(value != null) {
-                    values[f] = new String[]{normalize(value)};
+                    values[f] = new String[]{normalize((String)value)};
                 }
             }
             final BitSet evidenceSet = new BitSet();
-            evidenceSet.set(nodeEvidence.get(i));
+            evidenceSet.set(nodePages.get(i));
             parent[i] = i;
             groups[i] = new Group(typeIndex, values, references, new int[]{i}, evidenceSet);
             nodeReferences[i] = references;
@@ -324,17 +331,13 @@ public final class Merger {
     }
 
     /**
-     * @param value String, Long or LocalDate
-     * @return comparison key, strings ignore case and whitespace differences
-     *         and numbers are the same as text: 12 is "12"
+     * @return comparison key, ignoring case, whitespace differences and
+     *         leading zeros of numbers: "07" is "7"
      */
-    static String normalize(final Object value) {
-        if(value instanceof String) {
-            final String nfc = Normalizer.normalize((String)value, Normalizer.Form.NFC);
-            return "s:" + WHITESPACE.matcher(nfc.trim()).replaceAll(" ")
-                                    .toLowerCase(Locale.ROOT);
-        }
-        return (value instanceof Long ? "s:" : "d:") + value;
+    static String normalize(final String value) {
+        final String nfc = Normalizer.normalize(value, Normalizer.Form.NFC);
+        final String text = WHITESPACE.matcher(nfc.trim()).replaceAll(" ").toLowerCase(Locale.ROOT);
+        return "s:" + (PADDED_NUMBER.matcher(text).matches() ? LEADING_ZEROS.matcher(text).replaceFirst("") : text);
     }
 
 
@@ -387,25 +390,33 @@ public final class Merger {
         return !areDistinct(ga, gb);
     }
 
-    /** @return whether they are compatible, or where they aren't the values are similar */
-    private boolean similar(final Group ga, final Group gb) {
+    /**
+     * @param referred whether something that may be the same refers to them:
+     *        then one number may be misread too, e.g. the day of a birth
+     * @return whether they are compatible, or where they aren't the values are similar
+     */
+    private boolean similar(final Group ga, final Group gb, final boolean referred) {
         if(ga.evidence.intersects(gb.evidence)) {
             return false;
         }
+        boolean misread = false;
         for(int f=0; f<ga.values.length; ++f) {
             if(ga.values[f].length>0 && gb.values[f].length>0
                     && !intersects(ga.values[f], gb.values[f])
-                    && !similar(ga.values[f], gb.values[f])) {
-                return false;
+                    && !any(ga.values[f], gb.values[f], similarity::isSimilar)) {
+                if(!referred || misread || !any(ga.values[f], gb.values[f], Similarity::isNearNumber)) {
+                    return false;
+                }
+                misread = true;
             }
         }
         return !areDistinct(ga, gb);
     }
 
-    private boolean similar(final String[] a, final String[] b) {
+    private static boolean any(final String[] a, final String[] b, final BiPredicate<String, String> test) {
         for(final String x : a) {
             for(final String y : b) {
-                if(similarity.isSimilar(x, y)) {
+                if(test.test(x, y)) {
                     return true;
                 }
             }
@@ -492,7 +503,7 @@ public final class Merger {
                 continue; //stays apart, the entity shows both references
             }
             if(!sameType || mode==Mode.STRICT && !compatible(ga, gb)
-                    || mode==Mode.SIMILAR && !similar(ga, gb)) {
+                    || mode==Mode.SIMILAR && !similar(ga, gb, pair.from!=null)) {
                 rollback(mark);
                 return false;
             }
@@ -844,7 +855,7 @@ public final class Merger {
         final PairResults tested = new PairResults();
         final List<PossibleMatch> found = new ArrayList<>();
         final PairTest test = (a, b) -> {
-            if(!similar(groups[a], groups[b])) {
+            if(!similar(groups[a], groups[b], false)) {
                 return; //most of them
             }
             final long id = pairId(a, b);
@@ -886,7 +897,7 @@ public final class Merger {
                     }
                 }
                 if(!Similarity.isText(value)) {
-                    continue; //of days near each other there are many, and references are the same or not
+                    continue; //references are the same or not
                 }
                 final Set<String> others = new LinkedHashSet<>();
                 for(final String key : similarity.keys(value)) {
@@ -945,8 +956,7 @@ public final class Merger {
                 } else {
                     differing.add(path + name + ": " + join(x) + " / " + join(y));
                     final String nx = normalize(x.get(0).getValue()), ny = normalize(y.get(0).getValue());
-                    score += Similarity.isText(nx) && Similarity.isText(ny)
-                             ? similarity.fold(nx).equals(similarity.fold(ny)) ? 3 : 2 : 1;
+                    score += similarity.fold(nx).equals(similarity.fold(ny)) ? 3 : 2;
                 }
             }
         }
@@ -1034,8 +1044,8 @@ public final class Merger {
                     final Object value = member.getInstance().get(attribute);
                     shown |= value != null;
                     if(value!=null && !(value instanceof Reference)) {
-                        distinctValues.computeIfAbsent(normalize(value),
-                                k -> new StatedValue(value)).add(member);
+                        distinctValues.computeIfAbsent(nodeValues[node][f][0],
+                                k -> new StatedValue((String)value)).add(member);
                     }
                 }
                 index[f] = shown ? names.size() : -1;
@@ -1058,13 +1068,13 @@ public final class Merger {
                 for(int f=0; f<references.length; ++f) {
                     if(references[f] >= 0) { //the member has it, so it's shown
                         entity.addReference(index[f], entities.get(find(references[f])),
-                                nodes.get(node).getEvidence());
+                                nodes.get(node).getPage());
                     }
                 }
             }
         }
 
         return new KnowledgeGraph(new ArrayList<>(entities.values()),
-                nodes.size(), evidenceCount, () -> findPossible(entities));
+                evidenceCount, () -> findPossible(entities));
     }
 }

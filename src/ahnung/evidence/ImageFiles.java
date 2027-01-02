@@ -1,6 +1,7 @@
 package ahnung.evidence;
 
 import ahnung.Question;
+import ahnung.Storing;
 import betterswing.blobs.ImmutableBlob;
 import betterswing.blobs.ImmutableFileBlob;
 import java.awt.Color;
@@ -84,19 +85,8 @@ public final class ImageFiles {
         return shown;
     }
 
-    private static void showError(final Component parent, final String what, final Exception ex) {
-        JOptionPane.showMessageDialog(parent, what + ex.getMessage(),
-                ex.getClass().getSimpleName(), JOptionPane.ERROR_MESSAGE);
-    }
-
-    /**
-     * Lets the user choose image files and reads them.
-     *
-     * @param parent dialog parent
-     * @param several whether more than one may be chosen
-     * @return the readable images, empty if cancelled
-     */
-    public static List<ImmutableFileBlob> chooseImages(final Component parent, final boolean several) {
+    /** @return the existing files the user chooses, empty if cancelled */
+    private static List<File> chooseFiles(final Component parent, final boolean several) {
         final JFileChooser chooser = new JFileChooser(directory);
         chooser.setFileFilter(FILE_FILTER);
         chooser.setMultiSelectionEnabled(several);
@@ -104,15 +94,46 @@ public final class ImageFiles {
             return Collections.emptyList();
         }
         directory = chooser.getCurrentDirectory();
-        final List<ImmutableFileBlob> images = new ArrayList<>();
+        final List<File> files = new ArrayList<>();
         for(final File file : several ? chooser.getSelectedFiles() : new File[]{chooser.getSelectedFile()}) {
-            try {
-                images.add(new ImmutableFileBlob(file));
-            } catch(final IOException | InvalidPathException ex) {
-                showError(parent, file + ": ", ex);
+            if(file.isFile() && file.canRead()) {
+                files.add(file);
+            } else {
+                JOptionPane.showMessageDialog(parent, "“" + file + "” can't be read.", "Images",
+                        JOptionPane.ERROR_MESSAGE);
             }
         }
-        return images;
+        return files;
+    }
+
+    /**
+     * Lets the user choose an image file and reads it.
+     *
+     * @return the image, null if cancelled or if reading fails: the user was told why
+     */
+    static ImmutableFileBlob chooseImage(final Component parent) {
+        for(final File file : chooseFiles(parent, false)) {
+            try {
+                return new ImmutableFileBlob(file);
+            } catch(final IOException | InvalidPathException ex) {
+                Storing.showError(parent, "Reading " + file.getName() + " failed", ex);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Lets the user choose image files. They are read when they are needed:
+     * the scans of a whole book don't fit into memory.
+     *
+     * @return a new page for each, in the order of the files; empty if cancelled
+     */
+    public static List<Page> choosePages(final Component parent) {
+        final List<Page> pages = new ArrayList<>();
+        for(final File file : chooseFiles(parent, true)) {
+            pages.add(new Page(file));
+        }
+        return pages;
     }
 
     /** Lets the user save the image as a file. */
@@ -133,7 +154,7 @@ public final class ImageFiles {
             try(final InputStream in = image.read().getStream()) {
                 Files.copy(in, file.toPath(), StandardCopyOption.REPLACE_EXISTING);
             } catch(final IOException | InvalidPathException ex) { //e.g. a name with a colon
-                showError(parent, "", ex);
+                Storing.showError(parent, "Saving " + file.getName() + " failed", ex);
             }
         }
     }

@@ -43,6 +43,20 @@ public class DatabaseFilesTest {
         assertEquals(files, DatabaseFiles.find(script.getParentFile()));
     }
 
+    /** Else it would be opened twice. */
+    @Test
+    public void isTheSameByWhateverPath() throws IOException {
+        final File script = create("Huber/Huber.script");
+        final DatabaseFiles files = DatabaseFiles.find(script);
+        assertEquals(files, DatabaseFiles.find(new File(script.getParentFile(), "../Huber/Huber.script")));
+        assertEquals(files, DatabaseFiles.inNewFolder(new File(script.getParentFile(), "../Huber")));
+        final File other = new File(script.getParentFile(), "huber.SCRIPT");
+        if(other.isFile()) { //Windows doesn't distinguish them
+            assertEquals(files, DatabaseFiles.find(other));
+            assertEquals("Huber", DatabaseFiles.find(other).getName());
+        }
+    }
+
     @Test
     public void itsFolderMayBeRenamed() throws IOException {
         final File script = create("Backup of May/Huber.script");

@@ -5,9 +5,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.StringJoiner;
 
 
@@ -34,7 +36,7 @@ public final class Schema {
     /** What {@link #isTypeName} and {@link #isAttributeName} accept, for the user. */
     public static final String NAME_RULE =
             "Names consist of letters, digits and _, not starting with a digit,\n"
-            + "e.g. Occupation or birthPlace. Types can't be named Text, Number, Date or type.";
+            + "e.g. Occupation or birthPlace. Types can't be named Text or type.";
 
 
 
@@ -111,7 +113,7 @@ public final class Schema {
     /**
      * @return the schema as one text, e.g. for a file: object types as stored,
      *         evidence types marked
-     *         {@code evidence type MatriculaOnline { Text! url }}
+     *         {@code evidence type MatriculaOnlinePage { Text url }}
      */
     public String toText() {
         final StringBuilder text = new StringBuilder();
@@ -139,6 +141,23 @@ public final class Schema {
             return parse(evidenceText, write(types));
         } catch(final SchemaException ex) {
             throw new IllegalStateException("The colour broke the schema", ex);
+        }
+    }
+
+    /**
+     * @param typeName name of an evidence type
+     * @param added the type as schema text
+     * @return the schema with the type added, the schema itself if it has one of this name
+     */
+    public Schema withEvidenceType(final String typeName, final String added) {
+        if(getEvidenceType(typeName) != null) {
+            return this;
+        }
+        final String separator = evidenceText.trim().isEmpty() ? "" : evidenceText.endsWith("\n") ? "\n" : "\n\n";
+        try {
+            return parse(evidenceText + separator + added, objectText);
+        } catch(final SchemaException ex) {
+            throw new IllegalStateException("The evidence type broke the schema", ex);
         }
     }
 
@@ -190,7 +209,7 @@ public final class Schema {
      *         order, then the others in their order
      */
     public List<String> inTypeOrder(final String type, final Collection<String> attributes) {
-        final List<String> result = new ArrayList<>(attributes.size());
+        final Set<String> result = new LinkedHashSet<>();
         final Type objectType = objectTypesByName.get(type);
         if(objectType != null) {
             for(final Attribute attribute : objectType.getAttributes()) {
@@ -199,12 +218,8 @@ public final class Schema {
                 }
             }
         }
-        for(final String attribute : attributes) {
-            if(!result.contains(attribute)) {
-                result.add(attribute);
-            }
-        }
-        return result;
+        result.addAll(attributes);
+        return new ArrayList<>(result);
     }
 
 
@@ -228,11 +243,11 @@ public final class Schema {
 
     /**
      * @param name nullable name
-     * @return whether it can name a type: an attribute name that isn't a
-     *         primitive or the keyword of the schema
+     * @return whether it can name a type: an attribute name that isn't
+     *         that of texts or the keyword of the schema
      */
     public static boolean isTypeName(final String name) {
-        return isAttributeName(name) && Primitive.of(name)==null
+        return isAttributeName(name) && !Attribute.TEXT.equals(name)
                 && !SchemaParser.TYPE_KEYWORD.equals(name);
     }
 

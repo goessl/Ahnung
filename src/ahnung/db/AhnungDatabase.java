@@ -1,8 +1,11 @@
 package ahnung.db;
 
+import ahnung.evidence.Document;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.Image;
 import ahnung.evidence.Instance;
+import ahnung.evidence.Page;
+import ahnung.evidence.PageInk;
 import ahnung.evidence.Reference;
 import ahnung.evidence.Snippet;
 import ahnung.graph.Decision;
@@ -12,8 +15,10 @@ import ahnung.schema.Schema;
 import ahnung.schema.SchemaException;
 import ahnung.schema.SchemaMigration;
 import betterswing.blobs.ImmutableBlob;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -21,14 +26,15 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
-import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -42,34 +48,47 @@ import org.hsqldb.error.ErrorCode;
  * derivable is stored: the graph is merged anew from the evidence.
  * <pre>
  * ahnung_schema  evidence and object types as text (one row)
- * evidence          image and name, ordinal = position in the evidence list,
+ * evidence          pages and documents, by kind: a page has an image, null if
+ *                   none, and the document it's in, null if it's on its own;
+ *                   ordinal = position in the document or in the evidence list,
  *                   type_name = its evidence type, null if it has none,
  *                   note = any text, null if none
- * evidence_value    one row per value of the evidence, its type's and its own:
- *                   exactly one of text_value, number_value or date_value
- * instance          objects of an evidence, id = their #number,
- *                   ordinal = position in the evidence's object list,
+ * evidence_value    one row per value of the evidence, its type's and its own,
+ *                   ordinal = its position among them
+ * evidence_ink      the ink stating such a value, if marked: the page it's on,
+ *                   the evidence itself or one of the document's, x, y of its
+ *                   top left corner, black and white PNG
+ * instance          objects of a page, id = their #number,
+ *                   ordinal = position in the page's object list,
  *                   type_name = any type, object types only suggest,
  *                   note = any text, null if none
  * instance_value    one row per value, ordinal = its position among the
- *                   object's values: exactly one of text_value,
- *                   number_value, date_value or reference (an object id of
- *                   the same evidence)
- * instance_ink      the ink stating a value on the evidence's image, if
- *                   marked: x, y of its top left corner, black and white PNG
+ *                   object's values: either text_value or reference (an
+ *                   object id of the same page)
+ * instance_ink      the ink stating a value of an object, likewise
  * decision          manual merge decision about two objects: 'same' or
  *                   'distinct', at most one per pair, gone with its objects,
  *                   note = any text, null if none
  * </pre>
- * Every change is written at once, in one transaction per user action.
+ * Every change is on the disk at once, in one transaction per user action.
  * Evidence ids of the model are the database ids as text.
  * <p>
- * Replacing the objects of an evidence deletes the decisions about them, so
+ * Replacing the objects of a page deletes the decisions about them, so
  * the methods doing that take the decisions to write again.
+ * <p>
+ * To {@link #view look at it} only it's opened read-only: none of its files
+ * change, and it can be open several times, also while it's edited elsewhere.
+ * What's read then is as it was when it was opened. Images are read later, so
+ * whoever edits it mustn't let HSQLDB use the space of deleted ones again: that
+ * happens with a checkpoint.
  */
 public final class AhnungDatabase implements AutoCloseable {
 
-    static final List<String> CREATE_TABLES = Collections.unmodifiableList(java.util.Arrays.asList(
+    /** kinds of evidence */
+    private static final String PAGE = "page", DOCUMENT = "document";
+
+    /** Ink is small and written often: as a BLOB each would take 32 KB, again with every change. */
+    static final List<String> CREATE_TABLES = Collections.unmodifiableList(Arrays.asList(
             "CREATE TABLE IF NOT EXISTS ahnung_schema (\n"
           + "    id             INT PRIMARY KEY CHECK (id = 0),\n"
           + "    evidence_types VARCHAR(1048576) NOT NULL,\n"
@@ -77,22 +96,31 @@ public final class AhnungDatabase implements AutoCloseable {
           + ")",
             "CREATE TABLE IF NOT EXISTS evidence (\n"
           + "    id        INT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,\n"
+          + "    kind      VARCHAR(8) NOT NULL CHECK (kind IN ('page', 'document')),\n"
+          + "    document  INT REFERENCES evidence (id) ON DELETE CASCADE,\n"
           + "    ordinal   INT NOT NULL,\n"
-          + "    name      VARCHAR(1024),\n"
           + "    image     BLOB(1G),\n"
           + "    type_name VARCHAR(256),\n"
-          + "    note      VARCHAR(65536)\n"
+          + "    note      VARCHAR(65536),\n"
+          + "    CHECK (kind = 'page' OR document IS NULL AND image IS NULL)\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS evidence_value (\n"
-          + "    evidence     INT NOT NULL REFERENCES evidence (id) ON DELETE CASCADE,\n"
-          + "    attribute    VARCHAR(256) NOT NULL,\n"
-          + "    text_value   VARCHAR(65536),\n"
-          + "    number_value BIGINT,\n"
-          + "    date_value   DATE,\n"
+          + "    evidence   INT NOT NULL REFERENCES evidence (id) ON DELETE CASCADE,\n"
+          + "    attribute  VARCHAR(256) NOT NULL,\n"
+          + "    ordinal    INT NOT NULL,\n"
+          + "    text_value VARCHAR(65536) NOT NULL,\n"
+          + "    PRIMARY KEY (evidence, attribute)\n"
+          + ")",
+            "CREATE TABLE IF NOT EXISTS evidence_ink (\n"
+          + "    evidence  INT NOT NULL,\n"
+          + "    attribute VARCHAR(256) NOT NULL,\n"
+          + "    page      INT NOT NULL REFERENCES evidence (id) ON DELETE CASCADE,\n"
+          + "    x         INT NOT NULL CHECK (x >= 0),\n"
+          + "    y         INT NOT NULL CHECK (y >= 0),\n"
+          + "    png       VARBINARY(16777216) NOT NULL,\n"
           + "    PRIMARY KEY (evidence, attribute),\n"
-          + "    CHECK ((CASE WHEN text_value   IS NULL THEN 0 ELSE 1 END)\n"
-          + "         + (CASE WHEN number_value IS NULL THEN 0 ELSE 1 END)\n"
-          + "         + (CASE WHEN date_value   IS NULL THEN 0 ELSE 1 END) = 1)\n"
+          + "    FOREIGN KEY (evidence, attribute)\n"
+          + "        REFERENCES evidence_value (evidence, attribute) ON DELETE CASCADE\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS instance (\n"
           + "    evidence   INT NOT NULL REFERENCES evidence (id) ON DELETE CASCADE,\n"
@@ -103,21 +131,16 @@ public final class AhnungDatabase implements AutoCloseable {
           + "    PRIMARY KEY (evidence, id)\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS instance_value (\n"
-          + "    evidence     INT NOT NULL,\n"
-          + "    instance     INT NOT NULL,\n"
-          + "    attribute    VARCHAR(256) NOT NULL,\n"
-          + "    ordinal      INT NOT NULL,\n"
-          + "    text_value   VARCHAR(65536),\n"
-          + "    number_value BIGINT,\n"
-          + "    date_value   DATE,\n"
-          + "    reference    INT,\n"
+          + "    evidence   INT NOT NULL,\n"
+          + "    instance   INT NOT NULL,\n"
+          + "    attribute  VARCHAR(256) NOT NULL,\n"
+          + "    ordinal    INT NOT NULL,\n"
+          + "    text_value VARCHAR(65536),\n"
+          + "    reference  INT,\n"
           + "    PRIMARY KEY (evidence, instance, attribute),\n"
           + "    FOREIGN KEY (evidence, instance) REFERENCES instance (evidence, id) ON DELETE CASCADE,\n"
           + "    FOREIGN KEY (evidence, reference) REFERENCES instance (evidence, id) ON DELETE CASCADE,\n"
-          + "    CHECK ((CASE WHEN text_value   IS NULL THEN 0 ELSE 1 END)\n"
-          + "         + (CASE WHEN number_value IS NULL THEN 0 ELSE 1 END)\n"
-          + "         + (CASE WHEN date_value   IS NULL THEN 0 ELSE 1 END)\n"
-          + "         + (CASE WHEN reference    IS NULL THEN 0 ELSE 1 END) = 1)\n"
+          + "    CHECK (text_value IS NULL AND reference IS NOT NULL OR text_value IS NOT NULL AND reference IS NULL)\n"
           + ")",
             "CREATE TABLE IF NOT EXISTS instance_ink (\n"
           + "    evidence   INT NOT NULL,\n"
@@ -125,7 +148,7 @@ public final class AhnungDatabase implements AutoCloseable {
           + "    attribute  VARCHAR(256) NOT NULL,\n"
           + "    x          INT NOT NULL CHECK (x >= 0),\n"
           + "    y          INT NOT NULL CHECK (y >= 0),\n"
-          + "    png        BLOB(16M) NOT NULL,\n"
+          + "    png        VARBINARY(16777216) NOT NULL,\n"
           + "    PRIMARY KEY (evidence, instance, attribute),\n"
           + "    FOREIGN KEY (evidence, instance, attribute)\n"
           + "        REFERENCES instance_value (evidence, instance, attribute) ON DELETE CASCADE\n"
@@ -186,10 +209,19 @@ public final class AhnungDatabase implements AutoCloseable {
         T run() throws SQLException;
     }
 
+    @FunctionalInterface
+    private interface RowReader {
+        /** @param row to read, not to go on */
+        void read(ResultSet row) throws SQLException;
+    }
+
 
 
     private final Connection connection;
     private final String name;
+    /** null if it isn't in files */
+    private final DatabaseFiles files;
+    private final boolean readOnly;
     /** reads the images of loaded evidence when they are needed */
     private final Image.Store images = this::readImage;
 
@@ -204,8 +236,27 @@ public final class AhnungDatabase implements AutoCloseable {
      */
     public AhnungDatabase(final Connection connection, final String name)
             throws NullPointerException, SQLException {
+        this(connection, name, null, true);
+    }
+
+    /** @param isNew whether to create the tables, else they have to be there */
+    private AhnungDatabase(final Connection connection, final String name, final DatabaseFiles files,
+                           final boolean isNew) throws NullPointerException, SQLException {
         this.connection = Objects.requireNonNull(connection);
         this.name = Objects.requireNonNull(name);
+        this.files = files;
+        readOnly = connection.isReadOnly();
+        if(isNew) {
+            createTables();
+        }
+        requireCurrent(); //before anything is changed
+        if(files!=null && !readOnly) {
+            update("SET FILES WRITE DELAY FALSE"); //else what's stored is lost if the program is killed soon after
+            update("SET FILES LOG SIZE 0"); //no checkpoint by itself
+        }
+    }
+
+    private void createTables() throws SQLException {
         try(final Statement statement = connection.createStatement()) {
             for(final String sql : CREATE_TABLES) {
                 statement.executeUpdate(sql);
@@ -213,12 +264,8 @@ public final class AhnungDatabase implements AutoCloseable {
         }
         inTransaction(() -> {
             if(readSchemaTexts() == null) {
-                try(final PreparedStatement statement = connection.prepareStatement(
-                        "INSERT INTO ahnung_schema (id, evidence_types, object_types) VALUES (0, ?, ?)")) {
-                    statement.setString(1, Schema.EMPTY.getEvidenceTypesText());
-                    statement.setString(2, Schema.EMPTY.getObjectTypesText());
-                    statement.executeUpdate();
-                }
+                update("INSERT INTO ahnung_schema (id, evidence_types, object_types) VALUES (0, ?, ?)",
+                        Schema.EMPTY.getEvidenceTypesText(), Schema.EMPTY.getObjectTypesText());
             }
             return null;
         });
@@ -227,10 +274,22 @@ public final class AhnungDatabase implements AutoCloseable {
     /**
      * Opens an existing database.
      *
-     * @throws IOException if it's already open, maybe by another program
+     * @throws IOException if it's already open, maybe by another program, or
+     *         its folder is write-protected
+     * @throws SQLException if opening fails, also if it's none of this version
      */
     public static AhnungDatabase open(final DatabaseFiles files) throws IOException, SQLException {
-        return connect(files, true);
+        return connect(files, false, false);
+    }
+
+    /**
+     * Opens an existing database only to look at it: writing fails.
+     *
+     * @throws IOException if this program has it open to edit it
+     * @throws SQLException as {@link #open}
+     */
+    public static AhnungDatabase view(final DatabaseFiles files) throws IOException, SQLException {
+        return connect(files, false, true);
     }
 
     /**
@@ -242,39 +301,61 @@ public final class AhnungDatabase implements AutoCloseable {
         if(!files.getFolder().mkdirs()) {
             throw new IOException("The folder “" + files.getFolder() + "” can't be created.");
         }
+        final File guard = Guard.fileOf(files);
         try {
-            return connect(files, false);
+            guard.createNewFile();
+            return connect(files, true, false);
         } catch(final IOException | SQLException | RuntimeException ex) {
+            guard.delete();
             files.getFolder().delete(); //only if it's empty
             throw ex;
         }
     }
 
-    /** It's shut down with its only connection, else it would stay open until the program ends. */
-    private static AhnungDatabase connect(final DatabaseFiles files, final boolean existing)
+    private static AhnungDatabase connect(final DatabaseFiles files, final boolean isNew, final boolean viewing)
             throws IOException, SQLException {
         if(files.isUnusable()) {
             throw new IOException("The path “" + files + "” can't be used, it contains “;” or “${”.");
         }
-        final Connection connection;
-        try {
-            connection = DriverManager.getConnection("jdbc:hsqldb:file:" + files.getPath()
-                    + ";ifexists=" + existing + ";shutdown=true", "SA", "");
-        } catch(final SQLException ex) {
-            if(ex.getErrorCode() == -ErrorCode.LOCK_FILE_ACQUISITION_FAILURE) {
-                throw new IOException("It's already open, maybe in another window of Ahnung. Close it there first.", ex);
+        try(final Guard guard = Guard.take(files, !viewing)) {
+            if(!guard.isHeld()) {
+                throw new IOException("Another program is just opening or closing it.\nTry it again in a moment.");
             }
-            throw ex;
-        }
-        try {
-            return new AhnungDatabase(connection, files.getName());
-        } catch(final SQLException | RuntimeException ex) {
+            if(!isNew && !files.exist()) { //not before: its files are away for a moment while it's closed
+                throw new IOException("There is no database “" + files + "”.");
+            }
+            final Connection connection = getConnection(files, isNew, viewing);
             try {
-                connection.close();
-            } catch(final SQLException closeEx) {
-                ex.addSuppressed(closeEx);
+                if(connection.isReadOnly() != viewing) { //HSQLDB gives the one this program has
+                    throw new IOException("It's already open in this program.");
+                }
+                return new AhnungDatabase(connection, files.getName(), files, isNew);
+            } catch(final IOException | SQLException | RuntimeException ex) {
+                try {
+                    connection.close();
+                } catch(final SQLException closeEx) {
+                    ex.addSuppressed(closeEx);
+                }
+                throw ex;
             }
-            throw ex;
+        }
+    }
+
+    /** It's shut down with its only connection, else it would stay open until the program ends. */
+    private static Connection getConnection(final DatabaseFiles files, final boolean isNew, final boolean viewing)
+            throws IOException, SQLException {
+        try {
+            return DriverManager.getConnection("jdbc:hsqldb:file:" + files.getPath() + ";ifexists=" + !isNew
+                    + ";readonly=" + viewing + ";shutdown=true", "SA", "");
+        } catch(final SQLException ex) {
+            if(ex.getErrorCode() != -ErrorCode.LOCK_FILE_ACQUISITION_FAILURE) {
+                throw ex;
+            }
+            //without a lock nobody has it, then the lock couldn't be made
+            throw new IOException(new File(files.getPath() + ".lck").exists()
+                    ? "It's already open, maybe in another window of Ahnung."
+                      + "\nClose it there first, or only look at it meanwhile."
+                    : "You aren't allowed to write to its folder.\nYou can only look at it.", ex);
         }
     }
 
@@ -285,17 +366,44 @@ public final class AhnungDatabase implements AutoCloseable {
         return name;
     }
 
+    /** @return where it's stored, null if it isn't in files */
+    public DatabaseFiles getFiles() {
+        return files;
+    }
+
+    /** @return whether it's open only to look at it */
+    public boolean isReadOnly() {
+        return readOnly;
+    }
+
     /** Closes the connection, which shuts the database down. */
     @Override
-    public void close() throws SQLException {
-        connection.close();
+    public synchronized void close() throws SQLException {
+        if(readOnly || files==null) {
+            connection.close();
+            return;
+        }
+        try(final Guard guard = Guard.take(files, true)) {
+            connection.close(); //also if it isn't held: it can't stay open
+        } catch(final InterruptedIOException ex) {
+            connection.close();
+        }
+    }
+
+    /**
+     * Closes it since something failed: that's what the user has to know, not
+     * whether closing it fails too.
+     */
+    public void closeAfter(final Exception failure) {
+        try {
+            close();
+        } catch(final SQLException ex) {
+            failure.addSuppressed(ex);
+        }
     }
 
     /** Synchronised with {@link #readImage}: images are read in the background. */
     private synchronized <T> T inTransaction(final SqlWork<T> work) throws SQLException {
-        if(!connection.getAutoCommit()) {
-            return work.run();
-        }
         connection.setAutoCommit(false);
         try {
             final T result = work.run();
@@ -335,6 +443,46 @@ public final class AhnungDatabase implements AutoCloseable {
 
 
 
+    /** Reads all rows of a query. */
+    private void query(final String sql, final RowReader reader) throws SQLException {
+        try(final Statement statement = connection.createStatement();
+            final ResultSet rows = statement.executeQuery(sql)) {
+            while(rows.next()) {
+                reader.read(rows);
+            }
+        }
+    }
+
+    /** @return how many rows were changed */
+    private int update(final String sql, final Object... parameters) throws SQLException {
+        try(final PreparedStatement statement = connection.prepareStatement(sql)) {
+            set(statement, parameters);
+            return statement.executeUpdate();
+        }
+    }
+
+    /** Executes the statement once for each array of parameters. */
+    private void updateAll(final String sql, final List<Object[]> parameters) throws SQLException {
+        if(parameters.isEmpty()) {
+            return; //HSQLDB takes no empty batch
+        }
+        try(final PreparedStatement statement = connection.prepareStatement(sql)) {
+            for(final Object[] each : parameters) {
+                set(statement, each);
+                statement.addBatch();
+            }
+            statement.executeBatch();
+        }
+    }
+
+    private static void set(final PreparedStatement statement, final Object[] parameters) throws SQLException {
+        for(int i=0; i<parameters.length; ++i) {
+            statement.setObject(i + 1, parameters[i]);
+        }
+    }
+
+
+
     /** @return evidence and object types text, null if there is no row */
     private String[] readSchemaTexts() throws SQLException {
         try(final Statement statement = connection.createStatement();
@@ -351,113 +499,158 @@ public final class AhnungDatabase implements AutoCloseable {
      */
     public Content load() throws SQLException {
         return inTransaction(() -> {
-            final String[] texts = readSchemaTexts();
-            if(texts == null) {
-                throw new SQLException("The schema row is missing.");
-            }
-            final Schema schema;
-            try {
-                schema = Schema.parse(texts[0], texts[1]);
-            } catch(final SchemaException ex) {
-                throw new SQLException("The stored schema is invalid: " + ex.getMessage(), ex);
-            }
-
-            //evidence values by evidence
-            final Map<Integer, Map<String, Object>> evidenceValues = new HashMap<>();
-            try(final Statement statement = connection.createStatement();
-                final ResultSet result = statement.executeQuery(
-                        "SELECT evidence, attribute, text_value, number_value, date_value"
-                      + " FROM evidence_value ORDER BY evidence, attribute")) {
-                while(result.next()) {
-                    evidenceValues.computeIfAbsent(result.getInt(1), e -> new LinkedHashMap<>())
-                                  .put(result.getString(2), readValue(result, 3));
-                }
-            }
-
-            //values by evidence and instance, in their order
-            final Map<Integer, Map<Integer, Map<String, Object>>> values = new HashMap<>();
-            try(final Statement statement = connection.createStatement();
-                final ResultSet result = statement.executeQuery(
-                        "SELECT evidence, instance, attribute, text_value, number_value, date_value, reference"
-                      + " FROM instance_value ORDER BY evidence, instance, ordinal, attribute")) {
-                while(result.next()) {
-                    final Object value = readValue(result, 4);
-                    values.computeIfAbsent(result.getInt(1), e -> new HashMap<>())
-                          .computeIfAbsent(result.getInt(2), i -> new LinkedHashMap<>())
-                          .put(result.getString(3), value!=null ? value : new Reference(result.getInt(7)));
-                }
-            }
-
-            //ink by evidence and instance
-            final Map<Integer, Map<Integer, Map<String, Ink>>> ink = new HashMap<>();
-            try(final Statement statement = connection.createStatement();
-                final ResultSet result = statement.executeQuery(
-                        "SELECT evidence, instance, attribute, x, y, png FROM instance_ink")) {
-                while(result.next()) {
-                    final Ink read;
-                    try {
-                        read = Ink.read(result.getInt(4), result.getInt(5), result.getBytes(6));
-                    } catch(final IOException ex) {
-                        throw new SQLException("The ink of " + result.getString(3) + " of #" + result.getInt(2)
-                                + " of evidence " + result.getInt(1) + " is broken: " + ex.getMessage(), ex);
-                    }
-                    ink.computeIfAbsent(result.getInt(1), e -> new HashMap<>())
-                       .computeIfAbsent(result.getInt(2), i -> new HashMap<>())
-                       .put(result.getString(3), read);
-                }
-            }
-
-            //objects in their order
-            final Map<Integer, List<Instance>> instances = new HashMap<>();
-            try(final Statement statement = connection.createStatement();
-                final ResultSet result = statement.executeQuery(
-                        "SELECT evidence, id, type_name, note FROM instance ORDER BY evidence, ordinal, id")) {
-                while(result.next()) {
-                    final int evidence = result.getInt(1), id = result.getInt(2);
-                    final String typeName = result.getString(3);
-                    final Map<String, Object> stored = values
-                            .getOrDefault(evidence, Collections.emptyMap())
-                            .getOrDefault(id, Collections.emptyMap());
-                    final Map<String, Ink> marked = ink
-                            .getOrDefault(evidence, Collections.emptyMap())
-                            .getOrDefault(id, Collections.emptyMap());
-                    instances.computeIfAbsent(evidence, e -> new ArrayList<>())
-                             .add(new Instance(id, typeName, stored, marked, result.getString(4)));
-                }
-            }
-
-            final List<Evidence> evidence = new ArrayList<>();
-            final List<String> warnings = new ArrayList<>();
-            try(final Statement statement = connection.createStatement();
-                final ResultSet result = statement.executeQuery(
-                        "SELECT id, name, image IS NULL, type_name, note FROM evidence ORDER BY ordinal, id")) {
-                while(result.next()) {
-                    final int id = result.getInt(1);
-                    final String name = result.getString(2);
-                    final Image image = result.getBoolean(3) ? Image.NONE : Image.stored(images, id);
-                    final String typeName = result.getString(4);
-                    final Map<String, Object> stored = evidenceValues.getOrDefault(id, Collections.emptyMap());
-                    final Snippet snippet = new Snippet(instances.getOrDefault(id, Collections.emptyList()));
-                    evidence.add(SchemaMigration.conform(schema,
-                            new Evidence(Integer.toString(id), name, image, typeName, stored,
-                                    result.getString(5), snippet), warnings));
-                }
-            }
-            return new Content(schema, evidence, readDecisions(), warnings);
+            requireCurrent();
+            final Schema schema = readSchema();
+            final List<Evidence> evidence = readEvidence(readSnippets());
+            return new Content(schema, SchemaMigration.apply(schema, evidence), readDecisions(),
+                    SchemaMigration.check(schema, evidence));
         });
+    }
+
+    private Schema readSchema() throws SQLException {
+        final String[] texts = readSchemaTexts();
+        if(texts == null) {
+            throw new SQLException("The schema row is missing.");
+        }
+        try {
+            return Schema.parse(texts[0], texts[1]);
+        } catch(final SchemaException ex) {
+            throw new SQLException("The stored schema is invalid: " + ex.getMessage(), ex);
+        }
+    }
+
+    /** @return the key of the object whose page and number are in the columns starting at the index */
+    private static InstanceKey readKey(final ResultSet row, final int index) throws SQLException {
+        return new InstanceKey(row.getString(index), row.getInt(index + 1));
+    }
+
+    /** @return the objects of the pages, by their id */
+    private Map<String, Snippet> readSnippets() throws SQLException {
+        final Map<InstanceKey, Map<String, Object>> values = new HashMap<>();
+        query("SELECT evidence, instance, attribute, text_value, reference"
+            + " FROM instance_value ORDER BY evidence, instance, ordinal, attribute", row -> {
+            final InstanceKey key = readKey(row, 1);
+            final String text = row.getString(4);
+            final int target = row.getInt(5);
+            values.computeIfAbsent(key, k -> new LinkedHashMap<>()).put(row.getString(3), requireValue(
+                    text!=null ? text : row.wasNull() ? null : new Reference(target), row.getString(3), key));
+        });
+        final Map<InstanceKey, Map<String, Ink>> ink = new HashMap<>();
+        query("SELECT evidence, instance, attribute, x, y, png FROM instance_ink", row -> {
+            final InstanceKey key = readKey(row, 1);
+            ink.computeIfAbsent(key, k -> new HashMap<>())
+               .put(row.getString(3), readInk(row, 4, row.getString(3), key));
+        });
+        final Map<String, List<Instance>> instances = new HashMap<>();
+        query("SELECT evidence, id, type_name, note FROM instance ORDER BY evidence, ordinal, id", row -> {
+            final InstanceKey key = readKey(row, 1);
+            instances.computeIfAbsent(key.getPageId(), id -> new ArrayList<>()).add(new Instance(
+                    key.getInstanceId(), row.getString(3), values.getOrDefault(key, Collections.emptyMap()),
+                    ink.getOrDefault(key, Collections.emptyMap()), row.getString(4)));
+        });
+        final Map<String, Snippet> snippets = new HashMap<>();
+        instances.forEach((pageId, list) -> snippets.put(pageId, new Snippet(list)));
+        return snippets;
+    }
+
+    /**
+     * @param snippets the objects of the pages, by their id
+     * @return all evidence as stored, in list order
+     */
+    private List<Evidence> readEvidence(final Map<String, Snippet> snippets) throws SQLException {
+        final Map<String, Map<String, String>> values = new HashMap<>();
+        query("SELECT evidence, attribute, text_value FROM evidence_value"
+            + " ORDER BY evidence, ordinal, attribute", row ->
+                values.computeIfAbsent(row.getString(1), id -> new LinkedHashMap<>()).put(
+                        row.getString(2), requireValue(row.getString(3), row.getString(2), row.getString(1))));
+        final Map<String, Map<String, PageInk>> ink = new HashMap<>();
+        query("SELECT evidence, attribute, page, x, y, png FROM evidence_ink", row ->
+                ink.computeIfAbsent(row.getString(1), id -> new HashMap<>()).put(row.getString(2),
+                        new PageInk(row.getString(3), readInk(row, 4, row.getString(2), row.getString(1)))));
+
+        final List<Evidence> evidence = new ArrayList<>();
+        final Map<String, List<Page>> pages = new LinkedHashMap<>(); //by document, they come first
+        query("SELECT id, kind, document, image IS NULL, type_name, note FROM evidence"
+            + " ORDER BY document NULLS LAST, ordinal, id", row -> {
+            final String id = row.getString(1), documentId = row.getString(3);
+            final String typeName = row.getString(5), note = row.getString(6);
+            final Map<String, String> own = values.getOrDefault(id, Collections.emptyMap());
+            final Map<String, PageInk> marked = ink.getOrDefault(id, Collections.emptyMap());
+            if(DOCUMENT.equals(row.getString(2))) {
+                final List<Page> its = pages.remove(id);
+                evidence.add(requireInk(marked, new Document(id, typeName, own, marked, note,
+                        its!=null ? its : Collections.emptyList())));
+                return;
+            }
+            final Page page = requireInk(marked, new Page(id, row.getBoolean(4) ? Image.NONE : Image.stored(images, key(id)),
+                    typeName, own, snippets.getOrDefault(id, Snippet.EMPTY)).withPageInk(marked).withNote(note));
+            if(documentId == null) {
+                evidence.add(page);
+            } else {
+                pages.computeIfAbsent(documentId, d -> new ArrayList<>()).add(page);
+            }
+        });
+        if(!pages.isEmpty()) { //they would be missing without a word
+            throw new SQLException("Evidence " + pages.keySet().iterator().next() + " has pages but is no document.");
+        }
+        return evidence;
+    }
+
+    /**
+     * Other programs use HSQLDB too, their databases have other tables. Those
+     * of older versions of Ahnung don't know the order of evidence's values.
+     */
+    private void requireCurrent() throws SQLException {
+        if(!hasColumn("AHNUNG_SCHEMA", "EVIDENCE_TYPES")) {
+            throw new SQLException("It isn't a database of Ahnung.");
+        }
+        if(!hasColumn("EVIDENCE_VALUE", "ORDINAL")) {
+            throw new SQLException("The database is from an older version of Ahnung.");
+        }
+    }
+
+    private boolean hasColumn(final String table, final String column) throws SQLException {
+        try(final ResultSet columns = connection.getMetaData().getColumns(null, null, table, column)) {
+            return columns.next();
+        }
+    }
+
+    /**
+     * Databases of older versions have numbers and dates, they would be missing without a word.
+     *
+     * @param of the evidence or object it's of, for the message
+     */
+    private static <T> T requireValue(final T value, final String attribute, final Object of) throws SQLException {
+        if(value == null) {
+            throw new SQLException("The value of " + attribute + " of evidence " + of
+                    + " is no text: the database is from an older version.");
+        }
+        return value;
+    }
+
+    /**
+     * Ink on other pages would be missing without a word.
+     *
+     * @param marked its ink as stored
+     * @return the evidence
+     */
+    private static <E extends Evidence> E requireInk(final Map<String, PageInk> marked, final E evidence)
+            throws SQLException {
+        for(final Map.Entry<String, PageInk> entry : marked.entrySet()) {
+            if(evidence.getPage(entry.getValue().getPageId()) == null) {
+                throw new SQLException("The ink of " + entry.getKey() + " of evidence " + evidence.getId()
+                        + " is on evidence " + entry.getValue().getPageId() + ", which isn't a page of it.");
+            }
+        }
+        return evidence;
     }
 
     /** @return how many of each kind are stored, counted by the database */
     public Map<Stored, Integer> count() throws SQLException {
         return inTransaction(() -> {
             final Map<Stored, Integer> counts = new EnumMap<>(Stored.class);
-            try(final Statement statement = connection.createStatement()) {
-                for(final Stored kind : Stored.values()) {
-                    try(final ResultSet result = statement.executeQuery(kind.getQuery())) {
-                        result.next();
-                        counts.put(kind, result.getInt(1));
-                    }
-                }
+            for(final Stored kind : Stored.values()) {
+                query(kind.getQuery(), row -> counts.put(kind, row.getInt(1)));
             }
             return counts;
         });
@@ -465,17 +658,10 @@ public final class AhnungDatabase implements AutoCloseable {
 
     private List<Decision> readDecisions() throws SQLException {
         final List<Decision> decisions = new ArrayList<>();
-        try(final Statement statement = connection.createStatement();
-            final ResultSet result = statement.executeQuery(
-                    "SELECT kind, first_evidence, first_instance, second_evidence, second_instance, note"
-                  + " FROM decision"
-                  + " ORDER BY first_evidence, first_instance, second_evidence, second_instance")) {
-            while(result.next()) {
-                decisions.add(new Decision(Decision.Kind.of(result.getString(1)),
-                        new InstanceKey(Integer.toString(result.getInt(2)), result.getInt(3)),
-                        new InstanceKey(Integer.toString(result.getInt(4)), result.getInt(5)), result.getString(6)));
-            }
-        }
+        query("SELECT kind, first_evidence, first_instance, second_evidence, second_instance, note"
+            + " FROM decision ORDER BY first_evidence, first_instance, second_evidence, second_instance", row ->
+                decisions.add(new Decision(Decision.Kind.of(row.getString(1)),
+                        readKey(row, 2), readKey(row, 4), row.getString(6))));
         return decisions;
     }
 
@@ -493,9 +679,9 @@ public final class AhnungDatabase implements AutoCloseable {
 
 
     /**
-     * Reads the image of stored evidence, for {@link Image#read}.
+     * Reads the image of a stored page, for {@link Image#read}.
      *
-     * @param key the evidence's database id
+     * @param key the page's database id
      */
     private synchronized ImmutableBlob readImage(final int key) throws IOException {
         try(final PreparedStatement statement = connection.prepareStatement(
@@ -512,9 +698,9 @@ public final class AhnungDatabase implements AutoCloseable {
         }
     }
 
-    /** @return the evidence's image as stored by {@link #bindImage} */
-    private Image storedImage(final int key, final Evidence evidence) {
-        return evidence.getImage().isNone() ? Image.NONE : Image.stored(images, key);
+    /** @return the page's image as stored by {@link #bindImage} */
+    private Image storedImage(final int key, final Page page) {
+        return page.getImage().isNone() ? Image.NONE : Image.stored(images, key);
     }
 
     private void bindImage(final PreparedStatement statement, final int index,
@@ -532,278 +718,270 @@ public final class AhnungDatabase implements AutoCloseable {
         }
     }
 
-    /** @return the value of the text, number and date columns starting at the index, null if they have none */
-    private static Object readValue(final ResultSet result, final int index) throws SQLException {
-        if(result.getString(index) != null) {
-            return result.getString(index);
-        }
-        final long number = result.getLong(index + 1);
-        if(!result.wasNull()) {
-            return number;
-        }
-        return result.getObject(index + 2)!=null ? result.getObject(index + 2, LocalDate.class) : null;
-    }
-
-    /** Sets the text, number and date columns starting at the index, those the value isn't of to null. */
-    private static void setValue(final PreparedStatement statement, final int index,
-                                 final Object value) throws SQLException {
-        statement.setNull(index, Types.VARCHAR);
-        statement.setNull(index + 1, Types.BIGINT);
-        statement.setNull(index + 2, Types.DATE);
-        if(value instanceof String) {
-            statement.setString(index, (String)value);
-        } else if(value instanceof Long) {
-            statement.setLong(index + 1, (Long)value);
-        } else if(value instanceof LocalDate) {
-            //as text: HSQLDB takes a LocalDate before 15.10.1582 for one of the Julian calendar and shifts it
-            statement.setString(index + 2, value.toString());
+    /**
+     * @param of the evidence or object it's of, for the message
+     * @return the ink of the x, y and PNG columns starting at the index
+     */
+    private static Ink readInk(final ResultSet row, final int index, final String attribute, final Object of)
+            throws SQLException {
+        try {
+            return Ink.read(row.getInt(index), row.getInt(index + 1), row.getBytes(index + 2));
+        } catch(final IOException ex) {
+            throw new SQLException("The ink of " + attribute + " of evidence " + of
+                    + " is broken: " + ex.getMessage(), ex);
         }
     }
 
-    /** Writes the evidence type and replaces the evidence's values. */
+    /** @return whether both have the same type and values, with the same ink */
+    private static boolean sameType(final Evidence a, final Evidence b) {
+        return Objects.equals(a.getType(), b.getType()) && a.getValues().equals(b.getValues())
+                && a.getPageInk().equals(b.getPageInk());
+    }
+
+    /** Writes what changed of what pages and documents have: type and values with their ink, and note. */
+    private void writeDescription(final int key, final Evidence old, final Evidence updated) throws SQLException {
+        if(!sameType(old, updated)) {
+            writeType(key, updated);
+        }
+        if(!Objects.equals(old.getNote(), updated.getNote())) {
+            writeText(key, "note", updated.getNote());
+        }
+    }
+
+    private void writeText(final int key, final String column, final String text) throws SQLException {
+        requireOne(update("UPDATE evidence SET " + column + " = ? WHERE id = ?", text, key), key);
+    }
+
+    /** Writes the evidence type and replaces the evidence's values and their ink. */
     private void writeType(final int key, final Evidence evidence) throws SQLException {
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "UPDATE evidence SET type_name = ? WHERE id = ?")) {
-            statement.setString(1, evidence.getType());
-            statement.setInt(2, key);
-            requireOne(statement.executeUpdate(), key);
-        }
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "DELETE FROM evidence_value WHERE evidence = ?")) {
-            statement.setInt(1, key);
-            statement.executeUpdate();
-        }
+        writeText(key, "type_name", evidence.getType());
+        update("DELETE FROM evidence_value WHERE evidence = ?", key); //cascades to their ink
         insertValues(key, evidence);
     }
 
+    /** Inserts the evidence's values and their ink, on pages already stored. */
     private void insertValues(final int key, final Evidence evidence) throws SQLException {
-        if(evidence.getValues().isEmpty()) {
-            return;
-        }
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO evidence_value (evidence, attribute, text_value, number_value, date_value)"
-              + " VALUES (?, ?, ?, ?, ?)")) {
-            for(final Map.Entry<String, Object> entry : evidence.getValues().entrySet()) {
-                statement.setInt(1, key);
-                statement.setString(2, entry.getKey());
-                setValue(statement, 3, entry.getValue());
-                statement.addBatch();
-            }
-            statement.executeBatch();
-        }
+        final List<Object[]> values = new ArrayList<>(), ink = new ArrayList<>();
+        evidence.getValues().forEach((attribute, value) -> values.add(new Object[]{key, attribute, values.size(), value}));
+        evidence.getPageInk().forEach((attribute, marked) -> ink.add(new Object[]{key, attribute,
+                key(marked.getPageId()), marked.getInk().getBounds().x, marked.getInk().getBounds().y,
+                marked.getInk().getPng()}));
+        updateAll("INSERT INTO evidence_value (evidence, attribute, ordinal, text_value) VALUES (?, ?, ?, ?)", values);
+        //after the values: ink belongs to them
+        updateAll("INSERT INTO evidence_ink (evidence, attribute, page, x, y, png) VALUES (?, ?, ?, ?, ?, ?)", ink);
     }
 
-    private void insertSnippet(final int evidence, final Snippet snippet) throws SQLException {
-        if(snippet.isEmpty()) {
-            return;
-        }
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO instance (evidence, id, ordinal, type_name, note) VALUES (?, ?, ?, ?, ?)")) {
-            final List<Instance> instances = snippet.getInstances();
-            for(int i=0; i<instances.size(); ++i) {
-                statement.setInt(1, evidence);
-                statement.setInt(2, instances.get(i).getId());
-                statement.setInt(3, i);
-                statement.setString(4, instances.get(i).getType());
-                statement.setString(5, instances.get(i).getNote());
-                statement.addBatch();
+    private void insertSnippet(final int page, final Snippet snippet) throws SQLException {
+        final List<Object[]> instances = new ArrayList<>(), values = new ArrayList<>(), ink = new ArrayList<>();
+        for(final Instance instance : snippet.getInstances()) {
+            final int id = instance.getId();
+            instances.add(new Object[]{page, id, instances.size(), instance.getType(), instance.getNote()});
+            int ordinal = 0;
+            for(final Map.Entry<String, Object> entry : instance.getValues().entrySet()) {
+                final Object value = entry.getValue();
+                values.add(value instanceof Reference
+                        ? new Object[]{page, id, entry.getKey(), ordinal, null, ((Reference)value).getTarget()}
+                        : new Object[]{page, id, entry.getKey(), ordinal, value, null});
+                ++ordinal;
             }
-            statement.executeBatch();
+            instance.getInk().forEach((attribute, marked) -> ink.add(new Object[]{page, id, attribute,
+                    marked.getBounds().x, marked.getBounds().y, marked.getPng()}));
         }
+        updateAll("INSERT INTO instance (evidence, id, ordinal, type_name, note) VALUES (?, ?, ?, ?, ?)", instances);
         //after all objects: references point to them
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO instance_value"
-              + " (evidence, instance, attribute, ordinal, text_value, number_value, date_value, reference)"
-              + " VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
-            boolean any = false;
-            for(final Instance instance : snippet.getInstances()) {
-                int ordinal = 0;
-                for(final Map.Entry<String, Object> entry : instance.getValues().entrySet()) {
-                    final Object value = entry.getValue();
-                    statement.setInt(1, evidence);
-                    statement.setInt(2, instance.getId());
-                    statement.setString(3, entry.getKey());
-                    statement.setInt(4, ordinal++);
-                    setValue(statement, 5, value);
-                    if(value instanceof Reference) {
-                        statement.setInt(8, ((Reference)value).getTarget());
-                    } else {
-                        statement.setNull(8, Types.INTEGER);
-                    }
-                    statement.addBatch();
-                    any = true;
-                }
-            }
-            if(any) {
-                statement.executeBatch();
-            }
-        }
+        updateAll("INSERT INTO instance_value (evidence, instance, attribute, ordinal, text_value, reference)"
+                + " VALUES (?, ?, ?, ?, ?, ?)", values);
         //after the values: ink belongs to them
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO instance_ink (evidence, instance, attribute, x, y, png) VALUES (?, ?, ?, ?, ?, ?)")) {
-            boolean any = false;
-            for(final Instance instance : snippet.getInstances()) {
-                for(final Map.Entry<String, Ink> entry : instance.getInk().entrySet()) {
-                    statement.setInt(1, evidence);
-                    statement.setInt(2, instance.getId());
-                    statement.setString(3, entry.getKey());
-                    statement.setInt(4, entry.getValue().getBounds().x);
-                    statement.setInt(5, entry.getValue().getBounds().y);
-                    statement.setBytes(6, entry.getValue().getPng());
-                    statement.addBatch();
-                    any = true;
-                }
-            }
-            if(any) {
-                statement.executeBatch();
-            }
-        }
+        updateAll("INSERT INTO instance_ink (evidence, instance, attribute, x, y, png) VALUES (?, ?, ?, ?, ?, ?)", ink);
     }
 
     /** Deletes the decisions about the replaced objects too. */
-    private void replaceSnippet(final int evidence, final Snippet snippet) throws SQLException {
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "DELETE FROM instance WHERE evidence = ?")) { //cascades to values, ink and decisions
-            statement.setInt(1, evidence);
-            statement.executeUpdate();
-        }
-        insertSnippet(evidence, snippet);
+    private void replaceSnippet(final int page, final Snippet snippet) throws SQLException {
+        update("DELETE FROM instance WHERE evidence = ?", page); //cascades to values, ink and decisions
+        insertSnippet(page, snippet);
     }
 
     private void insertDecisions(final Collection<Decision> decisions) throws SQLException {
-        if(decisions.isEmpty()) {
-            return;
+        final List<Object[]> rows = new ArrayList<>();
+        for(final Decision decision : decisions) {
+            final InstanceKey first = decision.getFirst(), second = decision.getSecond();
+            rows.add(new Object[]{decision.getKind().getKeyword(), key(first.getPageId()), first.getInstanceId(),
+                    key(second.getPageId()), second.getInstanceId(), decision.getNote()});
         }
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "INSERT INTO decision (kind, first_evidence, first_instance, second_evidence, second_instance,"
-              + " note) VALUES (?, ?, ?, ?, ?, ?)")) {
-            for(final Decision decision : decisions) {
-                statement.setString(1, decision.getKind().getKeyword());
-                statement.setInt(2, key(decision.getFirst().getEvidenceId()));
-                statement.setInt(3, decision.getFirst().getInstanceId());
-                statement.setInt(4, key(decision.getSecond().getEvidenceId()));
-                statement.setInt(5, decision.getSecond().getInstanceId());
-                statement.setString(6, decision.getNote());
-                statement.addBatch();
-            }
-            statement.executeBatch();
-        }
+        updateAll("INSERT INTO decision (kind, first_evidence, first_instance, second_evidence, second_instance, note)"
+                + " VALUES (?, ?, ?, ?, ?, ?)", rows);
     }
 
     /**
      * Writes the decisions about objects of replaced snippets again.
      *
-     * @param replaced ids of the evidence whose snippet was replaced
+     * @param replaced ids of the pages whose snippet was replaced
      * @param decisions all decisions, about existing objects
      */
     private void restoreDecisions(final Set<String> replaced, final Collection<Decision> decisions)
             throws SQLException {
         final List<Decision> lost = new ArrayList<>();
         for(final Decision decision : decisions) {
-            if(replaced.contains(decision.getFirst().getEvidenceId())
-                    || replaced.contains(decision.getSecond().getEvidenceId())) {
+            if(replaced.contains(decision.getFirst().getPageId())
+                    || replaced.contains(decision.getSecond().getPageId())) {
                 lost.add(decision);
             }
         }
         insertDecisions(lost);
     }
 
-    private void writeOrder(final List<Evidence> order) throws SQLException {
-        try(final PreparedStatement statement = connection.prepareStatement(
-                "UPDATE evidence SET ordinal = ? WHERE id = ?")) {
-            for(int i=0; i<order.size(); ++i) {
-                statement.setInt(1, i);
-                statement.setInt(2, key(order.get(i).getId()));
-                statement.addBatch();
-            }
-            if(!order.isEmpty()) {
-                statement.executeBatch();
-            }
+    /**
+     * @param document database id of the document the evidence is in now, null for the evidence list
+     * @param order all evidence there
+     */
+    private void writePlaces(final Integer document, final List<? extends Evidence> order) throws SQLException {
+        final List<Object[]> places = new ArrayList<>();
+        for(final Evidence evidence : order) {
+            places.add(new Object[]{document, places.size(), key(evidence.getId())});
         }
+        updateAll("UPDATE evidence SET document = ?, ordinal = ? WHERE id = ?", places);
     }
 
 
 
     /**
-     * Stores new evidence.
+     * @param document database id of the page's document, null if it has none
+     * @param ordinal position in the document or the evidence list
+     * @return the database id
+     */
+    private int insertRow(final Evidence evidence, final Integer document, final int ordinal) throws SQLException {
+        try(final PreparedStatement statement = connection.prepareStatement(
+                "INSERT INTO evidence (kind, document, ordinal, type_name, note, image)"
+              + " VALUES (?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS)) {
+            final boolean isPage = evidence instanceof Page;
+            set(statement, new Object[]{isPage ? PAGE : DOCUMENT, document, ordinal,
+                    evidence.getType(), evidence.getNote()});
+            bindImage(statement, 6, isPage ? ((Page)evidence).getImage() : Image.NONE);
+            statement.executeUpdate();
+            try(final ResultSet keys = statement.getGeneratedKeys()) {
+                if(!keys.next()) {
+                    throw new SQLException("No id generated for the evidence");
+                }
+                return keys.getInt(1);
+            }
+        }
+    }
+
+    /** @param document database id of its document, null if it has none */
+    private Page insertPage(final Page page, final Integer document, final int ordinal) throws SQLException {
+        final int id = insertRow(page, document, ordinal);
+        final Page stored = page.withId(Integer.toString(id)).withImage(storedImage(id, page));
+        insertValues(id, stored);
+        insertSnippet(id, stored.getSnippet());
+        return stored;
+    }
+
+    /**
+     * Stores a new page on its own.
      *
-     * @param evidence evidence, its id is ignored
-     * @param ordinal its position in the list
-     * @return the stored evidence, with the database's id; its image is
+     * @param page page, its id is ignored
+     * @param ordinal its position in the evidence list
+     * @return the stored page, with the database's id; its image is read
+     *         from the database when needed
+     */
+    public Page insert(final Page page, final int ordinal) throws SQLException {
+        return inTransaction(() -> insertPage(page, null, ordinal));
+    }
+
+    /**
+     * Stores a new document with new pages.
+     *
+     * @param document document, its id and those of its pages are ignored
+     * @param ordinal its position in the evidence list
+     * @return the stored document, with the database's ids; the images are
      *         read from the database when needed
      */
-    public Evidence insert(final Evidence evidence, final int ordinal) throws SQLException {
+    public Document insert(final Document document, final int ordinal) throws SQLException {
         return inTransaction(() -> {
-            final int id;
-            try(final PreparedStatement statement = connection.prepareStatement(
-                    "INSERT INTO evidence (ordinal, name, image, type_name, note) VALUES (?, ?, ?, ?, ?)",
-                    Statement.RETURN_GENERATED_KEYS)) {
-                statement.setInt(1, ordinal);
-                statement.setString(2, evidence.getName());
-                bindImage(statement, 3, evidence.getImage());
-                statement.setString(4, evidence.getType());
-                statement.setString(5, evidence.getNote());
-                statement.executeUpdate();
-                try(final ResultSet keys = statement.getGeneratedKeys()) {
-                    if(!keys.next()) {
-                        throw new SQLException("No id generated for the evidence");
-                    }
-                    id = keys.getInt(1);
-                }
+            final int id = insertRow(document, null, ordinal);
+            final List<Page> pages = new ArrayList<>();
+            final Map<String, PageInk> ink = new HashMap<>();
+            for(final Page page : document.getPages()) {
+                final Page stored = insertPage(page, id, pages.size());
+                document.getInkOn(page).forEach(
+                        (attribute, marked) -> ink.put(attribute, new PageInk(stored.getId(), marked)));
+                pages.add(stored);
             }
-            insertValues(id, evidence);
-            insertSnippet(id, evidence.getSnippet());
-            return evidence.withId(Integer.toString(id)).withImage(storedImage(id, evidence));
+            final Document stored = new Document(Integer.toString(id), document.getType(),
+                    document.getValues(), ink, document.getNote(), pages);
+            insertValues(id, stored);
+            return stored;
         });
     }
 
     /**
-     * Writes what changed: name, image (only if it changed), type and values,
-     * note, and objects.
+     * Stores new pages in a document.
      *
-     * @param old the evidence as stored
-     * @param updated the new version, same id
-     * @param decisions all decisions afterwards: those about this evidence's
-     *        objects are written anew if the objects changed
-     * @return the updated evidence as stored: a new image is read from the
-     *         database when needed
+     * @param added pages, their ids are ignored
+     * @param document the document as stored
+     * @param index position of the first of them in the document
+     * @return the stored pages, with the database's ids; their images are
+     *         read from the database when needed
      */
-    public Evidence update(final Evidence old, final Evidence updated,
-                           final Collection<Decision> decisions) throws SQLException {
-        if(!old.getId().equals(updated.getId())) {
+    public List<Page> insert(final List<Page> added, final Document document, final int index)
+            throws IndexOutOfBoundsException, SQLException {
+        final int size = document.getPages().size();
+        if(index<0 || index>size) {
+            throw new IndexOutOfBoundsException(index + " of " + size + " pages");
+        }
+        return inTransaction(() -> {
+            final List<Page> stored = new ArrayList<>();
+            for(final Page page : added) {
+                stored.add(insertPage(page, key(document.getId()), index + stored.size()));
+            }
+            if(index < size) { //those following move
+                final List<Page> order = new ArrayList<>(document.getPages());
+                order.addAll(index, stored);
+                writePlaces(key(document.getId()), order);
+            }
+            return stored;
+        });
+    }
+
+    private static void requireSame(final Evidence old, final Evidence updated) throws IllegalArgumentException {
+        if(!ids(old).equals(ids(updated))) {
             throw new IllegalArgumentException("Different evidence");
         }
+    }
+
+    /** @return the id of the evidence, followed by those of its pages if it's a document */
+    private static List<String> ids(final Evidence evidence) {
+        final List<String> ids = new ArrayList<>();
+        evidence.getParts().forEach(part -> ids.add(part.getId()));
+        return ids;
+    }
+
+    /**
+     * Writes what changed of a page, on its own or in a document: image (only
+     * if it changed), type and values with their ink, note, and objects.
+     *
+     * @param old the page as stored
+     * @param updated the new version, same id
+     * @param decisions all decisions afterwards: those about this page's
+     *        objects are written anew if the objects changed
+     * @return the updated page as stored: a new image is read from the
+     *         database when needed
+     */
+    public Page update(final Page old, final Page updated,
+                       final Collection<Decision> decisions) throws SQLException {
+        requireSame(old, updated);
         final int id = key(updated.getId());
         return inTransaction(() -> {
-            Evidence stored = updated;
+            Page stored = updated;
+            writeDescription(id, old, updated);
             if(!old.getImage().equals(updated.getImage())) {
                 try(final PreparedStatement statement = connection.prepareStatement(
-                        "UPDATE evidence SET name = ?, image = ? WHERE id = ?")) {
-                    statement.setString(1, updated.getName());
-                    bindImage(statement, 2, updated.getImage());
-                    statement.setInt(3, id);
+                        "UPDATE evidence SET image = ? WHERE id = ?")) {
+                    bindImage(statement, 1, updated.getImage());
+                    statement.setInt(2, id);
                     requireOne(statement.executeUpdate(), id);
                 }
                 stored = updated.withImage(storedImage(id, updated));
-            } else if(!Objects.equals(old.getName(), updated.getName())) {
-                try(final PreparedStatement statement = connection.prepareStatement(
-                        "UPDATE evidence SET name = ? WHERE id = ?")) {
-                    statement.setString(1, updated.getName());
-                    statement.setInt(2, id);
-                    requireOne(statement.executeUpdate(), id);
-                }
-            }
-            if(!Objects.equals(old.getType(), updated.getType())
-                    || !old.getValues().equals(updated.getValues())) {
-                writeType(id, updated);
-            }
-            if(!Objects.equals(old.getNote(), updated.getNote())) {
-                try(final PreparedStatement statement = connection.prepareStatement(
-                        "UPDATE evidence SET note = ? WHERE id = ?")) {
-                    statement.setString(1, updated.getNote());
-                    statement.setInt(2, id);
-                    requireOne(statement.executeUpdate(), id);
-                }
             }
             if(!old.getSnippet().equals(updated.getSnippet())) {
                 replaceSnippet(id, updated.getSnippet());
@@ -814,40 +992,70 @@ public final class AhnungDatabase implements AutoCloseable {
     }
 
     /**
-     * @param removed evidence to delete, with everything deduced from it
-     * @param remaining the rest in list order
+     * Writes how the evidence is arranged and what the documents are: the
+     * order, which pages are in which document, new documents of stored
+     * pages, and type and values with their ink, and note of the others. What
+     * isn't there any more is deleted, with everything deduced from it.
+     *
+     * @param old all evidence as stored
+     * @param arranged all evidence afterwards in list order, its pages as
+     *        they are stored: {@link #update} changes them
+     * @return the arranged evidence, new documents with the database's ids
+     * @throws IllegalArgumentException if a page isn't stored like this, or
+     *         something is there twice
      */
-    public void remove(final Collection<Evidence> removed, final List<Evidence> remaining)
-            throws SQLException {
-        inTransaction(() -> {
-            try(final PreparedStatement statement = connection.prepareStatement(
-                    "DELETE FROM evidence WHERE id = ?")) { //cascades to the objects
-                for(final Evidence evidence : removed) {
-                    statement.setInt(1, key(evidence.getId()));
-                    statement.addBatch();
-                }
-                if(!removed.isEmpty()) {
-                    statement.executeBatch();
+    public List<Evidence> arrange(final List<Evidence> old, final List<Evidence> arranged)
+            throws IllegalArgumentException, SQLException {
+        final Map<String, Evidence> before = new LinkedHashMap<>();
+        old.forEach(evidence -> evidence.getParts().forEach(part -> before.put(part.getId(), part)));
+        final Set<String> gone = new LinkedHashSet<>(before.keySet());
+        for(final Evidence evidence : arranged) {
+            for(final Evidence part : evidence.getParts()) {
+                final boolean stored = gone.remove(part.getId());
+                if(part instanceof Page ? !stored || !part.equals(before.get(part.getId()))
+                                        : !stored && before.containsKey(part.getId())) {
+                    throw new IllegalArgumentException(part + " isn't stored like this, or is there twice");
                 }
             }
-            writeOrder(remaining);
-            return null;
+        }
+        return inTransaction(() -> {
+            final List<Evidence> stored = new ArrayList<>();
+            for(final Evidence evidence : arranged) {
+                stored.add(before.containsKey(evidence.getId()) ? evidence : ((Document)evidence).withId(
+                        Integer.toString(insertRow(evidence, null, stored.size()))));
+            }
+            writePlaces(null, stored);
+            for(final Evidence evidence : stored) {
+                final Evidence was = before.get(evidence.getId());
+                if(evidence instanceof Document && (was==null || !ids(was).equals(ids(evidence)))) {
+                    writePlaces(key(evidence.getId()), evidence.getPages());
+                }
+            }
+            delete(gone); //after the pages that stay have left their documents
+            for(final Evidence evidence : stored) {
+                final Evidence was = before.get(evidence.getId());
+                if(was == null) {
+                    insertValues(key(evidence.getId()), evidence);
+                } else if(evidence instanceof Document) {
+                    writeDescription(key(evidence.getId()), was, evidence);
+                }
+            }
+            return stored;
         });
     }
 
-    /** @param order all evidence in the new list order */
-    public void reorder(final List<Evidence> order) throws SQLException {
-        inTransaction(() -> {
-            writeOrder(order);
-            return null;
-        });
+    /** Deletes evidence with everything deduced from it, documents with their pages. */
+    private void delete(final Collection<String> ids) throws SQLException {
+        final List<Object[]> keys = new ArrayList<>();
+        ids.forEach(id -> keys.add(new Object[]{key(id)}));
+        updateAll("DELETE FROM evidence WHERE id = ?", keys); //cascades
     }
 
     /**
      * Replaces the schema and the evidence adapted to it, at once.
      *
      * @param old the evidence as stored
-     * @param migrated the same evidence fitted to the schema
+     * @param migrated the same evidence with the same pages, fitted to the schema
      * @param decisions all decisions afterwards, about migrated objects
      */
     public void replaceSchema(final Schema schema, final List<Evidence> old,
@@ -856,24 +1064,27 @@ public final class AhnungDatabase implements AutoCloseable {
         if(old.size() != migrated.size()) {
             throw new IllegalArgumentException("Different evidence");
         }
+        for(int i=0; i<old.size(); ++i) {
+            requireSame(old.get(i), migrated.get(i));
+        }
         inTransaction(() -> {
-            try(final PreparedStatement statement = connection.prepareStatement(
-                    "UPDATE ahnung_schema SET evidence_types = ?, object_types = ? WHERE id = 0")) {
-                statement.setString(1, schema.getEvidenceTypesText());
-                statement.setString(2, schema.getObjectTypesText());
-                if(statement.executeUpdate() != 1) {
-                    throw new SQLException("The schema row is missing.");
-                }
+            if(update("UPDATE ahnung_schema SET evidence_types = ?, object_types = ? WHERE id = 0",
+                    schema.getEvidenceTypesText(), schema.getObjectTypesText()) != 1) {
+                throw new SQLException("The schema row is missing.");
             }
             final Set<String> replaced = new HashSet<>();
             for(int i=0; i<old.size(); ++i) {
-                if(!Objects.equals(old.get(i).getType(), migrated.get(i).getType())
-                        || !old.get(i).getValues().equals(migrated.get(i).getValues())) {
-                    writeType(key(migrated.get(i).getId()), migrated.get(i));
-                }
-                if(!old.get(i).getSnippet().equals(migrated.get(i).getSnippet())) {
-                    replaceSnippet(key(migrated.get(i).getId()), migrated.get(i).getSnippet());
-                    replaced.add(migrated.get(i).getId());
+                final List<Evidence> before = old.get(i).getParts(), after = migrated.get(i).getParts();
+                for(int j=0; j<after.size(); ++j) {
+                    final Evidence part = after.get(j);
+                    if(!sameType(before.get(j), part)) {
+                        writeType(key(part.getId()), part);
+                    }
+                    if(part instanceof Page
+                            && !((Page)before.get(j)).getSnippet().equals(((Page)part).getSnippet())) {
+                        replaceSnippet(key(part.getId()), ((Page)part).getSnippet());
+                        replaced.add(part.getId());
+                    }
                 }
             }
             restoreDecisions(replaced, decisions);
@@ -890,20 +1101,13 @@ public final class AhnungDatabase implements AutoCloseable {
     public void changeDecisions(final Collection<Decision> withdrawn,
                                 final Collection<Decision> added) throws SQLException {
         inTransaction(() -> {
-            if(!withdrawn.isEmpty()) {
-                try(final PreparedStatement statement = connection.prepareStatement(
-                        "DELETE FROM decision WHERE first_evidence = ? AND first_instance = ?"
-                      + " AND second_evidence = ? AND second_instance = ?")) {
-                    for(final Decision decision : withdrawn) {
-                        statement.setInt(1, key(decision.getFirst().getEvidenceId()));
-                        statement.setInt(2, decision.getFirst().getInstanceId());
-                        statement.setInt(3, key(decision.getSecond().getEvidenceId()));
-                        statement.setInt(4, decision.getSecond().getInstanceId());
-                        statement.addBatch();
-                    }
-                    statement.executeBatch();
-                }
+            final List<Object[]> pairs = new ArrayList<>();
+            for(final Decision decision : withdrawn) {
+                pairs.add(new Object[]{key(decision.getFirst().getPageId()), decision.getFirst().getInstanceId(),
+                        key(decision.getSecond().getPageId()), decision.getSecond().getInstanceId()});
             }
+            updateAll("DELETE FROM decision WHERE first_evidence = ? AND first_instance = ?"
+                    + " AND second_evidence = ? AND second_instance = ?", pairs);
             insertDecisions(added);
             return null;
         });

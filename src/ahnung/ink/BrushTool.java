@@ -18,7 +18,7 @@ import javax.swing.SwingUtilities;
 
 
 /**
- * Round pen & eraser for a {@link Bitmap} shown in a {@link LayeredImagePanel}:
+ * Round pen and eraser for a {@link Bitmap} shown in a {@link LayeredImagePanel}:
  * while active, dragging with the left mouse button draws (pen) or erases
  * (eraser); the right button does the opposite. If something is selected,
  * only within the {@link Selection}. The middle button still pans, the wheel

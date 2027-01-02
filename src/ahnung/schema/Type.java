@@ -4,7 +4,6 @@ import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.StringJoiner;
 
@@ -73,25 +72,10 @@ public final class Type {
         return null;
     }
 
-    /**
-     * @param values attribute name to value
-     * @return the required attributes without a value
-     */
-    public List<Attribute> getMissing(final Map<String, ?> values) {
-        final List<Attribute> missing = new ArrayList<>();
-        for(final Attribute attribute : attributes) {
-            if(attribute.isRequired() && Attribute.isMissing(values.get(attribute.getName()))) {
-                missing.add(attribute);
-            }
-        }
-        return missing;
-    }
-
 
 
     /**
-     * @return for the user, e.g. "Person: forename, birth → Event", required
-     *         attributes marked with *
+     * @return for the user, e.g. "Person: forename, birth → Event"
      */
     public String describe() {
         final StringJoiner joiner = new StringJoiner(", ", name + ": ", "");

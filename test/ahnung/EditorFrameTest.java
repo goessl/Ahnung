@@ -183,4 +183,30 @@ public class EditorFrameTest {
             });
         });
     }
+
+    @Test
+    public void onlyShowsWhatCantBeChanged() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            final NullableTextArea area = new NullableTextArea(3, 20);
+            area.set("before");
+            final List<String> steps = new ArrayList<>();
+            SwingUtilities.invokeLater(() -> {
+                assertFalse(area.isEditable());
+                assertEquals(null, button(top(), "OK"));
+                assertEquals(null, button(top(), "Cancel"));
+                assertEquals("Close", top().getRootPane().getDefaultButton().getText());
+                steps.add("frame");
+                top().dispatchEvent(new WindowEvent(top(), WindowEvent.WINDOW_CLOSING));
+            });
+            EditorFrame.showViewFrame(null, "Test", area);
+            SwingUtilities.invokeLater(() -> {
+                assertEquals("shown", area.getText());
+                steps.add("dialog");
+                button(dialog(), "Close").doClick();
+            });
+            area.set("shown");
+            EditorDialog.showViewDialog(null, "Test", area);
+            assertEquals(Arrays.asList("frame", "dialog"), steps);
+        });
+    }
 }

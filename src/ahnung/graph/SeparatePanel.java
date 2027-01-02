@@ -1,15 +1,11 @@
 package ahnung.graph;
 
-import ahnung.EditorDialog;
 import ahnung.Help;
-import ahnung.evidence.Describer;
 import ahnung.evidence.NoteArea;
 import ahnung.schema.Schema;
-import betterswing.editor.Confirmed;
 import betterswing.editor.EditorComponent;
 import betterswing.editor.InvalidInputException;
 import java.awt.BorderLayout;
-import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridLayout;
 import java.util.ArrayList;
@@ -70,8 +66,7 @@ public class SeparatePanel extends JPanel implements EditorComponent<SeparatePan
         add(pHeader, BorderLayout.NORTH);
         final JPanel pBoxes = new JPanel(new GridLayout(0, 1));
         for(final Member member : members) {
-            final JCheckBox box = new JCheckBox(member.getEvidence() + ":  "
-                    + Describer.summary(schema, member.getInstance()));
+            final JCheckBox box = new JCheckBox(member.describeWithPage(schema));
             boxes.add(box);
             pBoxes.add(box);
         }
@@ -140,13 +135,5 @@ public class SeparatePanel extends JPanel implements EditorComponent<SeparatePan
         for(int i=0; i<members.size(); ++i) {
             boxes.get(i).setSelected(selected.contains(members.get(i).getKey()));
         }
-    }
-
-
-
-    public static Confirmed<Separation>
-        showDialog(final Component parent, final Schema schema, final Entity entity) {
-        return EditorDialog.showEditDialog(parent, "Separate " + entity,
-                new SeparatePanel(schema, entity));
     }
 }

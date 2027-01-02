@@ -6,8 +6,9 @@
 <p>Ahnung collects <b>evidence</b>, e.g. scans of church records, and what
 each one states: its <b>objects</b>, like persons and events. Objects of
 different evidence that agree are merged automatically into the <b>graph</b>
-of what is known.</p>
-<p>Evidence and objects have a <b>type</b>, e.g. MatriculaOnline or Person,
+of what is known. Evidence is a single <b>page</b>, e.g. a photograph, or a
+<b>document</b> of several pages, e.g. a church book.</p>
+<p>Evidence and objects have a <b>type</b>, e.g. MatriculaOnlinePage or Person,
 and <b>attributes</b>, e.g. the address of a Matricula Online page or the
 forename of a person. The <b>schema</b> defines the types and their
 attributes.</p>
@@ -17,10 +18,13 @@ attributes.</p>
   creates a folder of this name there, with the files of the database in it.</li>
   <li><b>Open existing…</b>: open the folder of the database and select the file
   in it.</li>
+  <li><b>Look at existing…</b>: the same, but nothing in it <a href="#viewing">can be
+  changed</a>.</li>
 </ul>
 <p>The files belong together: to back a database up or take it to another
 computer, close Ahnung and copy the whole folder. <b>File › New database…</b> and
-<b>Open database…</b> go on with another one; the one before is closed then.</p>
+<b>Open database…</b> go on with another one, <b>Look at database…</b> only to look at
+it; the one before is closed then.</p>
 <p>The OK of a window stores what was entered in it, there is no separate
 saving.</p>
 <p><b>File › Look and feel</b> changes how all windows look, at once. This
@@ -31,63 +35,132 @@ store the key unencrypted in your user profile. Clear and Save removes it.
 Other providers are placeholders. Manual tools work without a key.</p>
 <p>To start: import the types of a <a href="#schema">schema</a>,
 <a href="#evidence">add evidence</a>, <a href="#describing">describe</a> what
-it states, and look at the <a href="#graph">graph</a>. F1 or the button ? opens
+it states, and look at the <a href="#graph">graph</a>. Or look around first in the
+example <i>Huber family</i>, a database to download beside Ahnung. F1 or the button ? opens
 this help at the topic of the window.</p>
 <ul>
   <li><a href="#evidence">The evidence list</a></li>
+  <li><a href="#documents">Documents: several pages</a></li>
   <li><a href="#search">Searching</a></li>
-  <li><a href="#adding">Adding evidence: name and type</a></li>
+  <li><a href="#adding">Adding evidence: what it is</a></li>
   <li><a href="#describing">Describing evidence: objects</a></li>
   <li><a href="#ink">Marking the ink of a value</a></li>
   <li><a href="#graph">The graph</a></li>
   <li><a href="#decisions">Merging, separating and manual decisions</a></li>
   <li><a href="#report">Exporting a report</a></li>
   <li><a href="#schema">The schema: object types and evidence types</a></li>
+  <li><a href="#viewing">Only looking at a database</a></li>
   <li><a href="#keys">Keys</a></li>
 </ul>
 
 <a name="evidence"></a>
 <h3>The evidence list</h3>
-<p>The list on the left shows the evidence with its type and objects. Below it,
+<p>The list on the left shows the evidence with its attributes and objects. In bold is
+what it's called: the value of its attribute <i>name</i>, or <i>filename</i> if it has no
+name. Evidence with neither is told by its type and other attributes. Below the list,
 ＋ adds images as evidence (also <b>File › Add images…</b>), ✎ edits the selected
 evidence (also double click or Enter), － removes it with everything deduced from
-it (also Delete), after asking; that can't be undone. ˄ and ˅ change the order;
-they work while all evidence is shown, without search.</p>
-<p>The box above the list chooses which evidence to show: all, of a type,
-without type, or with required attributes missing.</p>
+it (also Delete), after asking; that can't be undone. A right click has the
+actions for the selected evidence too.</p>
+<p>Drag evidence to change the order: a line shows where it gets. Only the one you
+grab is moved, also if several are selected; ˄ and ˅ move all selected by one. Both
+work while all evidence is shown, without search.</p>
+<p>▸ beside a document shows its pages below it, ▾ hides them again (also the
+keys → and ←; from a page, ← goes to its document).</p>
+<p>The box above the list chooses which evidence to show: all, of a type
+or without type. If only some pages of a document are of the type, only these are
+shown below it.</p>
 <p>The selected evidence, on blue, is what the buttons act on; what it states is
 framed orange in the graph. The other way round, evidence of the entities
 selected in the graph is marked yellow in the list, but not selected. Evidence
 that is both is blue in a yellow frame.</p>
 <p><b>File › Add from Matricula Online…</b> downloads the scan shown on a
-Matricula Online page as new evidence of the type MatriculaOnline, with the
-page's address.</p>
+Matricula Online page. It becomes a page of the type MatriculaOnlinePage, with
+the page's address, in the <a href="#documents">document</a> of its book, in the order
+of the scans there.</p>
+<p>If you have no document of the book yet, the window <b>Book of the scan</b> offers to
+create one of the type MatriculaOnlineBook, with the name, parish and signature Matricula
+Online tells: check them, or add the scan on its own. Ahnung knows the book again
+by its pages, if all of them are scans of it, by its address in the
+attribute <i>url</i>, or by its parish and signature; without signature by parish and name.
+The window opens again only if it isn't certain which document it is, or if attributes would
+be added to it. What the document has already always stays.</p>
+
+<a name="documents"></a>
+<h3>Documents: several pages</h3>
+<p>Pages that belong together, e.g. of a church book or a letter, can be
+collected in a <b>document</b>. It has a type, attributes and a note of its own,
+e.g. the name and parish of a book: they are entered once, not for every page. Its
+pages have theirs too, e.g. the number written on them. What stands alone, like a
+photograph, needs no document.</p>
+<ul>
+  <li><b>New document</b>: add several images at once and choose it when asked. Or
+  select pages in the list (Ctrl+click selects several) and choose
+  <b>Edit › Combine into document…</b> (Ctrl+G).</li>
+  <li><b>Add pages</b>: select the document or a page of it, then add images and
+  choose <b>Add to</b> it when asked. Or select it together with pages of the
+  list: <b>Edit › Combine with</b> moves these to its end.</li>
+  <li><b>Drag a page</b> onto a document, framed then, to make it its last page; this
+  works while searching too. Drag it between the pages of a document to put it there,
+  or between other evidence to take it out. The line is indented where it gets into the
+  document. Below the last page, move the mouse to the left to get after the
+  document instead.</li>
+  <li><b>Take pages out</b>: drag them out, or select them, then <b>Edit › Take out of document</b>
+  (Ctrl+Shift+G). They are on their own again, after the document. With the document
+  itself selected it's <b>Split into single pages…</b>: all its pages take its place, but
+  its type, attributes and note are lost.</li>
+  <li><b>Order</b>: drag a page, or move the selected ones with ˄ and ˅ within their
+  document. A document is dragged with all its pages.</li>
+  <li><b>Remove</b>: － removes selected pages, or a document with all its pages. A
+  document without pages stays until you remove it.</li>
+</ul>
+<p>Whatever is moved, everything deduced from a page stays with it, and so do your
+decisions.</p>
+<p>Images added to a document are stored at once, only a scan from Matricula Online
+opens in the evidence window before. Describe the pages when you get to them: ✎, double
+click or Enter on a page opens it in the evidence window. What it is can be entered there
+as long as it has no type, and no attribute but its <i>filename</i>.</p>
+<p>✎ on the document itself opens the window of the document: at the left what it is, at
+the right its pages. The selected page is shown in the middle; dragging, ˄ and ˅ change
+the order here too. As for all evidence, what was stored is corrected with ✎ above it. ✒ beside
+an attribute marks its <a href="#ink">ink</a> on the page shown, e.g. the title on the
+cover, and asks you to confirm the change; clicking the attribute later turns to that
+page. The ink belongs to this page: if it's removed or leaves the document, the
+attribute keeps its value, but not the ink. You're told before.</p>
+<p>Objects are stated by a page, not by the document, and refer only to objects of the
+same page. If an entry goes on over the page, describe each part on its page: what agrees
+is merged like that of any other evidence, the rest with
+<a href="#decisions">Merge selected…</a>.</p>
 
 <a name="search"></a>
 <h3>Searching</h3>
 <p>The search field at the right of the menu (<b>Edit › Find</b>, Ctrl+F) finds evidence and
 entities with all the words entered, anywhere, ignoring case and accents:
 <i>huber</i> also finds Hüber. Types count as words, so <i>Person Huber</i>
-finds persons named Huber, and numbers and dates are searched as shown: <i>1850</i>
-finds every date of 1850.</p>
-<p>The evidence list then shows only the evidence found, also in its name,
-type, values and notes; the graph fades the entities not found. Beside the field it
+finds persons named Huber, and <i>Date 1850</i> every date of 1850.</p>
+<p>The evidence list then shows only the evidence found, also in its type,
+values and notes; the graph fades the entities not found. A document is found if
+its own text and that of one of its pages have all the words together: <i>andrä 12</i>
+finds page 12 of the book of St. Andrä. Below it only the pages found are shown. Beside the field it
 says how many were found. Enter selects the next entity found and moves it
 into view, Shift+Enter the previous one; Esc clears the search.</p>
 
 <a name="adding"></a>
-<h3>Adding evidence: name and type</h3>
-<p>Each new image opens in the evidence window. Enter first, in the panel
-<b>This evidence</b> at the left, what the evidence is, e.g. a church record with
-parish and page. Attributes marked * are required, OK asks for them.
-Below the line are attributes only this evidence has, e.g. who took the photo: add them
-with ＋ Attribute… (text, a number or a date), remove them with －; the schema stays as
-it is. 📂 beside the name loads another image. Its objects can be described
-right away or later. Cancel stops adding.</p>
-<p>Everything deduced from the evidence relies on name and type, so once
+<h3>Adding evidence: what it is</h3>
+<p>Each new image opens in the evidence window; those added to a
+<a href="#documents">document</a> together are described later. Enter first, in the panel
+<b>This evidence</b> at the left, what the evidence is: its type, e.g. a church record,
+and its attributes, e.g. parish and page. Leave out what you don't know, nothing is
+required. Below the line are attributes only this evidence has, e.g. who took the photo:
+add them with ＋ Attribute…, remove them with －; the schema stays as
+it is. The name of the image's file is one of them, <i>filename</i>; to call the
+evidence something else, add a <i>name</i>. 📂 loads another image. The objects can be
+described right away or later. Cancel stops adding.</p>
+<p>Everything deduced from the evidence relies on its type and attributes, so once
 stored they are locked and corrected only on purpose: ✎ above them, then
-confirming what changed. Only the note can always be written. 💾 beside the name
-saves the image as a file.</p>
+confirming what changed. The <a href="#ink">ink</a> of their values is changed with ✒
+beside them and confirmed too. Only the note can always be written. 💾 saves the image as
+a file.</p>
 <p>« hides the panel to make room for the image, » shows it again; the next
 evidence opens like you closed the last.</p>
 
@@ -99,18 +172,19 @@ menu. Objects are numbered #1, #2, … in list order: adding, moving and
 removing one numbers them anew, references follow.</p>
 <p>A new object starts with the attributes of its type. Below the line are
 attributes the type hasn't got: add them with ＋ Attribute…, remove them with
-－. An attribute holds text, a whole number, a date (dd.MM.yyyy) or a reference to another
+－. An attribute holds text or a reference to another
 object of this evidence, of a type: ＋ beside a reference creates a new object
 for it, → goes to the referenced one.</p>
 <p><i>&lt;null&gt;</i> in a field means that the value is <b>unknown</b>: the
 evidence doesn't state it. A text field emptied by hand is something else, an
 <b>empty text</b>: the evidence states that there is none, which contradicts
 evidence stating one. Backspace or Delete once more in the empty field makes
-it unknown again. An empty number or date is always unknown.</p>
-<p>Numbers are whole, without separators, from -9223372036854775808 to
-9223372036854775807; what isn't, like 12½ or 12a, needs an attribute for text. The days
-from 05.10.1582 to 14.10.1582, skipped when the Gregorian calendar began, can't be stored
-as a date: write such a date into the note.</p>
+it unknown again.</p>
+<p>A <b>date</b> is an object of its own with a text for each part, so it's as exact as
+the evidence: only the year, or year, month and day, or even the hour of a birth. Leave
+the rest unknown. Write numbers, also for the month: 7, not July. An <b>address</b> is an
+object too, with street, number and city. The object referring to it, e.g. a birth, is
+shown with them.</p>
 <p><b>Notes</b> are for anything else: one about the evidence below its attributes
 at the left, one about each object below the object's. They are never compared, so they
 neither merge nor contradict anything. A small yellow sheet marks what has a
@@ -122,23 +196,29 @@ opens like you closed the last.</p>
 button too). Ctrl+Plus and Ctrl+Minus zoom as well, Ctrl+0 fits it, Ctrl+1
 shows it at actual size.</p>
 
-<p><b>Transcribe handwriting…</b> below the image previews the visible area.
+<p>When editing a page or document, <b>Transcribe handwriting…</b> below the
+image previews the visible area of the current page.
 <b>Send to OpenAI</b> sends that image for paid recognition. Only send content
 you may share. Check the result and correct it before <b>Append to note</b>.
-OK saves the evidence. Cancel discards the result but cannot undo a request.</p>
+In a document window the text goes into the document note. Open a page
+separately for its own note. OK saves the evidence. Cancel discards the
+result but cannot undo a request.</p>
 
 <a name="ink"></a>
 <h3>Marking the ink of a value</h3>
-<p>For a text field, select a region with Rectangle or Lasso and click
+<p>For an editable text field, select a region with Rectangle or Lasso and click
 <b>Transcribe selection…</b>. Preview the selected pixels, then click
 <b>Send to OpenAI</b> if you agree to share them and incur API charges.
 Review the result. <b>Replace text and accept ink</b> replaces the field value,
 joins lines with spaces and accepts any ink edits. To mark ink as well, use
 Detect ink before transcribing.</p>
 <p>The ink stating a value can be marked on the image, e.g. the handwritten
-forename: it shows where the value comes from, pixel by pixel.</p>
+forename: it shows where the value comes from, pixel by pixel. That goes for the
+attributes of the evidence itself too, e.g. the number written on the page: ✒ is
+beside them in the panel <b>This evidence</b>, also when they're locked: then you're
+asked to confirm the change, Back returns to the ink editor.</p>
 <ol>
-  <li>✒ beside a text, number or date opens the ink editor, showing the image where
+  <li>✒ beside a text opens the ink editor, showing the image where
   it is shown beside the value. The value's ink is red, that of the other
   values blue.</li>
   <li>Select the word: drag a <b>Rectangle</b> (R) around it, or draw around
@@ -148,9 +228,8 @@ forename: it shows where the value comes from, pixel by pixel.</p>
   image if nothing is selected, the ink found in red: choose a cutoff in the
   histogram until it covers the ink but not the paper, then OK. It replaces
   the ink marked in the selection; what isn't selected stays as it was.</li>
-  <li>If the value is written in several places, e.g. a date whose year is in
-  the page's header, do the same for each of them, or select them together
-  with Shift.</li>
+  <li>If the value is written in several places, e.g. a name continued on the next
+  line, do the same for each of them, or select them together with Shift.</li>
   <li>Correct the ink with the tools below, then OK. Cancel discards it.</li>
 </ol>
 <p>Selecting works as in other image editors; a dashed line surrounds what is
@@ -191,10 +270,16 @@ selected:</p>
   (Ctrl+Y) makes it again. Esc goes back to the hand, and from the hand it
   cancels the editor.</li>
 </ul>
+<p>If a word states two values, e.g. the surname of a child and its father, mark it only
+once: click into the field of the other value, then <b>Ctrl+click</b> the marked word on the
+image. It becomes the ink of this value too, and an unknown value becomes the same text.
+From then on each has its own ink: changing one doesn't change the other.</p>
 <p>All marked ink of the evidence is shown in blue, the ink of the field with
-the focus in red; clicking ink on the image goes to its value. The button Ink
+the focus in red; clicking ink on the image goes to its value, clicking again to the next
+one if several share it. The button Ink
 above the image hides it. Ink shows where a value comes from, so a value whose
-ink is marked can't become unknown: erase its ink too.</p>
+ink is marked can't become unknown: erase its ink too. Only if you correct the
+evidence itself with ✎ and empty a value, its ink is lost with it; you're told before.</p>
 <p>Detecting ink: the histogram shows how many pixels of the selection have
 each value, from dark (left) to bright (right); Log scale makes the small ink
 peak visible beside the paper. Values below the cutoff are ink, or those from
@@ -216,9 +301,11 @@ click opens its evidence; if several evidence state it, choose one.
 <b>Why merged</b> says for the objects of the box what made them the same: the
 values two of them agree on, something referring to both, or your decision.</p>
 <p>Objects are merged automatically if they have the same type, agree on at
-least one text, number or date, and nothing contradicts, neither in them nor in what
+least one text, and nothing contradicts, neither in them nor in what
 they refer to. If two persons are the same, their births are too, and so on.
-Case and additional spaces don't matter. Objects of the same evidence are never
+Case, additional spaces and zeros before a number don't matter. What one of them doesn't
+state contradicts nothing: born in 1933 and born on 31 July 1933 can be the same birth,
+which then has the exact date. Objects of the same page are never
 merged, and what would fit to two entities contradicting each other stays on
 its own: decide it yourself. Agreeing on an attribute that doesn't identify isn't
 enough, but referring to the same can be, e.g. two marriages of the same groom: the
@@ -226,11 +313,12 @@ enough, but referring to the same can be, e.g. two marriages of the same groom: 
 <p>A box shows the notes of all its objects, each belongs to the object of one
 evidence. Right click the box, then <b>Note…</b> to write one; if several
 evidence state the entity, choose whose object it's about.</p>
-<p>Drag boxes to arrange them, they stay pinned until Re-layout.
+<p>What has no texts of its own, e.g. a birth, shows those of what it refers to: its date
+and place. Drag boxes to arrange them, they stay pinned until Re-layout.
 Drag the background to pan, use the mouse wheel to zoom, Fit shows
 everything.</p>
 <p><b>Show…</b> above the graph chooses which types are shown, e.g. only
-persons; right click a box for <b>Only …</b> and <b>Hide …</b>. The boxes left
+persons, or everything but dates and addresses; right click a box for <b>Only …</b> and <b>Hide …</b>. The boxes left
 are then arranged closer together; those you dragged stay where they are until
 Re-layout. Hiding changes nothing else, but in the graph the search only finds
 boxes that are shown. Following a link to a hidden box shows its type again. All
@@ -247,7 +335,7 @@ are. Select one to see which evidence states what; correct the evidence, or
 separate what isn't the same.</p>
 <p><b>Review › Possible matches</b> lists pairs that may be the same but
 weren't merged, at the right of the graph, the closest first: ≈ says where they differ only a little, e.g.
-Huber and Hueber or two days in one week, = what they
+Huber and Hueber or births on the 12th and 17th, = what they
 agree on. If nothing differs, one of them would fit others too. Select a pair to
 see both boxes, then <b>Same</b> merges them and <b>Different</b> keeps them
 apart; nothing is merged before. What would fit many others equally well, e.g. only a
@@ -266,7 +354,8 @@ different from an object is different from everything you declared the same as i
 <p>Every decision can have a <b>note</b>, e.g. why you made it: write it when merging or
 separating, or below the possible matches before Same or Different. It's shown
 when you select the entity: under <b>Why merged</b>, or under <b>You decided it
-isn't</b> with what was kept apart.</p>
+isn't</b> with what was kept apart. A note on a possible match is only stored with your
+decision: Ahnung asks before one without gets lost.</p>
 <p><b>Review › Manual decisions…</b> lists these decisions with their notes, a line
 for each pair of objects, ≡ same or ≠ distinct: ✎ (also double click) changes the
 note of the selected ones, － takes them back.</p>
@@ -279,15 +368,15 @@ with any browser; no internet is needed. To get a PDF, print it there. It has</p
 <ul>
   <li>the entities: what is known, which object of which evidence states each
   value, their notes, and why their objects were merged,</li>
-  <li>the open questions: conflicts, possible matches, and what is
-  missing,</li>
+  <li>the open questions: conflicts, possible matches, and evidence
+  without type or objects,</li>
   <li>your manual decisions with their notes, and whether they have an effect,</li>
   <li>the evidence with its image, attributes and note, and everything it states, with
   the marked ink,</li>
   <li>the schema.</li>
 </ul>
-<p>Evidence is numbered as in the list, E1, E2, and so on; its objects keep their
-numbers, e.g. E1 #2; entities are numbered by type, e.g. Person 1. Everything is
+<p>Evidence is numbered as in the list, E1, E2, and so on, the pages of a document
+E3.1, E3.2; objects keep their numbers, e.g. E1 #2; entities are numbered by type, e.g. Person 1. Everything is
 linked. Search and hidden types don't matter, everything is written. At its end the
 report compares what the database has with what was written.</p>
 <p>The images are in the folder as they were added. So <b>everybody who gets the
@@ -300,13 +389,14 @@ folder instead.</p>
 <p><b>Edit › Edit schema…</b> defines what there is.</p>
 <p><b>Object types</b> are what evidence states, e.g. persons and events: a
 new object of a type starts with its attributes. Objects may have other types
-and attributes too. An attribute's value is text, a whole number, a date or a reference to an
-object of a type.</p>
+and attributes too. An attribute's value is text or a reference to an object
+of a type. There is no kind of value for dates: a date is an object too, with texts for its
+year, month and day.</p>
 <p><b>Evidence types</b> are what evidence is, e.g. a Matricula Online scan
-with its page's address, or a church record with parish and page. Each
-evidence has one or none; a required attribute must be entered when evidence
-of the type is added. Evidence may have other attributes too. Their values are
-text, numbers or dates.</p>
+with its page's address, or a church record with parish and page. Documents and
+their pages have types too, e.g. MatriculaOnlineBook with the parish and
+MatriculaOnlinePage with the page number. Each has one or none, and may have other
+attributes too. Their values are texts.</p>
 <p>Renaming a type or an attribute renames it in what has it: in the objects
 of all evidence, or in the evidence of the type. The list shows how many have
 a type, "Used by" how many have an attribute, and "was …" the name before. A
@@ -322,8 +412,8 @@ what it adds.</p>
 <p>Changing the schema deletes no values of evidence: those of a removed
 attribute stay as the evidence's own. Evidence whose type is removed loses its
 type, after asking, but keeps its values. Values entered before also stay what they were
-if their attribute gets another kind of value: text 12 remains text when it becomes a
-number, but agrees with the number 12.</p>
+if their attribute gets another kind of value: text remains text when it becomes a
+reference.</p>
 <p>A new database has no types: add your own, or import them. <b>Import…</b>
 replaces the types in the editor by those of a schema file; they are stored
 with OK. Two such files come with Ahnung, beside the program:
@@ -335,27 +425,46 @@ and witnesses, residences and occupations, more kinds of evidence.
 database. It's plain text, one type after the other:</p>
 <pre>
 // comment
-evidence type MatriculaOnline { Text! url }
+evidence type MatriculaOnlineBook { Text name, Text parish, Text signature }
+evidence type MatriculaOnlinePage { Text url, Text pagina }
 type Event { Date timestamp, Location location }
+type Date { Text~ year, Text~ month, Text~ day }
 type Location { Text name }
 </pre>
-<p>Each attribute is its value (Text, Number, Date or an object type) and its name; !
-marks required ones, which only evidence types have. An object type may have a
-colour for its boxes in the graph after its name: <i>type Person #F0B2F7
+<p>Each attribute is its value (Text or an object type) and its name. Attributes of evidence
+types are always Text. An object type may have a colour for its boxes in the graph after its name: <i>type Person #F0B2F7
 { Text name }</i>.</p>
-<p>Objects agreeing on a text, number or date are merged unless something contradicts.
+<p>Objects agreeing on a text are merged unless something contradicts.
 For what many share that would be wrong: Paul and Moser, both Catholic, would be
 one person. Untick <b>Identifies</b> for such attributes, e.g. a religion, a
-gender or an age in years: agreeing on them then says nothing, but differing still keeps objects
+gender or the year of a date: agreeing on them then says nothing, but differing still keeps objects
 apart. In a schema file a ~ marks them: <i>type Person { Text name, Text~
 religion }</i>.</p>
 <p>References don't identify, else brothers and sisters would be one person because
 of their father. Tick <b>Identifies</b> for those that no two objects share: marriages of
 the same groom are one, unless something contradicts, e.g. their dates or brides. In a
 schema file a = marks them: <i>type Marriage { Person= groom, Person= bride }</i>.</p>
-<p>Of attributes the schema hasn't got, texts, numbers and dates identify, references don't. What
+<p>Of attributes the schema hasn't got, texts identify, references don't. What
 many share can also be an object of its own, like the trades,
 causes of death and kinds of places in <i>gramps.schema</i>.</p>
+
+<a name="viewing"></a>
+<h3>Only looking at a database</h3>
+<p>A database can be opened only to look at it, e.g. to show it to somebody or to look
+something up without changing anything by mistake: <b>Look at existing…</b> at startup,
+<b>File › Look at database…</b> for another one, or <b>File › Only look at this
+database</b> for the one that's open. The title of the window says <i>view only</i> then.
+<b>File › Edit this database</b> goes back to editing.</p>
+<p>All that changes something is gone then: adding, editing, moving and removing evidence,
+merging and separating, notes, colours and the schema. Everything else works as always: the
+list, the search, the graph, conflicts, possible matches, the manual decisions and the
+report. Enter or a double click shows evidence: click into a value to see its ink, or ink
+to get to its value.</p>
+<p>The files of the database aren't changed, it can also be in a write-protected folder.
+Several can look at it at once, even while somebody edits it: they see it as it was when
+they opened it. Only one at a time can edit it.</p>
+<p>This prevents mistakes, but it's no protection: whoever can write to the folder can also
+edit the database.</p>
 
 <a name="keys"></a>
 <h3>Keys</h3>
@@ -364,11 +473,15 @@ causes of death and kinds of places in <i>gramps.schema</i>.</p>
   <tr><td>Alt and an underlined letter</td><td>Open a menu, choose an item in it</td></tr>
   <tr><td>Ctrl+N, Ctrl+O</td><td>New database, open a database</td></tr>
   <tr><td>Ctrl+I</td><td>Add images as evidence</td></tr>
+  <tr><td>Ctrl+G</td><td>Combine the selected pages into a document, or with the selected one</td></tr>
+  <tr><td>Ctrl+Shift+G</td><td>Take the selected pages out of their document, split the selected document</td></tr>
+  <tr><td>→, ←</td><td>Show, hide the pages of the selected document in the evidence list</td></tr>
+  <tr><td>Drag</td><td>Move evidence in the list, pages also into and out of documents</td></tr>
   <tr><td>Ctrl+E</td><td>Export a report</td></tr>
   <tr><td>Ctrl+M, Ctrl+Shift+M</td><td>Merge the selected entities, separate the selected one</td></tr>
   <tr><td>Ctrl+Q</td><td>Exit</td></tr>
   <tr><td>Ctrl+F</td><td>Search; then Enter / Shift+Enter: next / previous entity found, Esc: clear</td></tr>
-  <tr><td>Enter, double click</td><td>Edit the selected evidence</td></tr>
+  <tr><td>Enter, double click</td><td>Edit the selected evidence, or show it if it can't be changed</td></tr>
   <tr><td>Delete</td><td>Remove the selected evidence or object</td></tr>
   <tr><td>Backspace, Delete</td><td>In an empty text field: make the value unknown</td></tr>
   <tr><td>F11</td><td>Maximise the evidence window or the ink editor</td></tr>
@@ -382,7 +495,7 @@ causes of death and kinds of places in <i>gramps.schema</i>.</p>
   <tr><td>[ and ]</td><td>Size of pen and eraser</td></tr>
   <tr><td>Ctrl+Z, Ctrl+Y</td><td>Undo, redo in the ink editor</td></tr>
   <tr><td>Esc</td><td>Back to the hand in the ink editor; else cancel the window</td></tr>
-  <tr><td>Ctrl+click</td><td>Select several entities in the graph</td></tr>
+  <tr><td>Ctrl+click</td><td>Select several entities in the graph, or several evidence in the list; on marked ink in the evidence window: take it for the value whose field was used last</td></tr>
 </table>
 
 </body>

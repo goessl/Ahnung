@@ -9,6 +9,9 @@ nbdist/
 
 .claude/
 
+# Locked while a database is opened or closed
+*.guard
+
 # Of HSQLDB only the jar for Java 8 is used
 lib/HSQLDB_2.7.4/*
 !lib/HSQLDB_2.7.4/hsqldb-jdk8.jar

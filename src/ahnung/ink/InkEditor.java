@@ -5,6 +5,7 @@ import ahnung.ModalFrame;
 import ahnung.Question;
 import ahnung.transcription.Transcription;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -20,6 +21,8 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import javax.swing.ActionMap;
 import javax.swing.BorderFactory;
@@ -57,7 +60,7 @@ import javax.swing.undo.UndoableEdit;
  *
  * <pre>
  * InkEditor editor = new InkEditor(owner, image, settings, "birth of #1 Person", ink, others, visible);
- * editor.setVisible(true);
+ * editor.showModal();
  * if(editor.isConfirmed()) {
  *     ink = editor.getInk();
  * }
@@ -85,7 +88,7 @@ public class InkEditor extends ModalFrame {
     private ValueSource wandSource;
     /** Created on first use, keeps its state when closed. */
     private RegionsDialog regionsDialog;
-    /** Hints & results of the tools. */
+    /** Hints and results of the tools. */
     private final JLabel status = new JLabel(" ");
 
     private final JButton undoButton = Ribbon.command("Undo", ToolIcon.UNDO);
@@ -101,8 +104,10 @@ public class InkEditor extends ModalFrame {
     /** The diameter on a logarithmic scale. */
     private final JSlider diameterSlider = new JSlider(0, 100);
 
+    private BiPredicate<? super Component, Ink> confirmation = (window, marked) -> true;
     private boolean confirmed = false;
     private final JButton transcribe = new JButton("Transcribe selection…");
+    private Consumer<String> transcriptionTarget;
 
 
 
@@ -240,6 +245,7 @@ public class InkEditor extends ModalFrame {
         final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         transcribe.setVisible(false);
         transcribe.setToolTipText("Select handwriting first, then preview and send it to OpenAI");
+        transcribe.addActionListener(e -> transcribeSelection());
         buttons.add(transcribe);
         buttons.add(okButton);
         buttons.add(cancelButton);
@@ -287,23 +293,24 @@ public class InkEditor extends ModalFrame {
         setLocationRelativeTo(owner);
     }
 
-    /** Optional for text attributes. The explicit apply action also accepts ink edits. */
+    /** @param target receives the reviewed text for an editable field, null for a locked value */
     public void setTranscriptionTarget(final Consumer<String> target) {
-        if(target == null) {
+        transcriptionTarget = target;
+        transcribe.setVisible(target != null);
+    }
+
+    private void transcribeSelection() {
+        if(transcriptionTarget==null || !isIdle() || selection.isEmpty()) {
             return;
         }
-        transcribe.setVisible(true);
-        transcribe.addActionListener(e -> {
-            if(!isIdle() || selection.isEmpty()) {
-                return;
+        final Bitmap area = selection.getLimit();
+        final String result = Transcription.show(transcribe, image, area.bounds(), area, "Replace text and accept ink");
+        if(result != null) {
+            confirm();
+            if(confirmed) {
+                transcriptionTarget.accept(result.replaceAll("\\R+", " "));
             }
-            final Bitmap area = selection.getLimit();
-            final String result = Transcription.show(this, image, area.bounds(), area, "Replace text and accept ink");
-            if(result != null) {
-                target.accept(result);
-                confirm();
-            }
-        });
+        }
     }
 
     /** Sets the ink's pixels within the image. */
@@ -320,6 +327,14 @@ public class InkEditor extends ModalFrame {
     }
 
 
+
+    /**
+     * @param confirmation Asked at OK if the ink was changed, with this window
+     *        and the ink marked, {@code null} if none: if not, it stays open.
+     */
+    public void setConfirmation(final BiPredicate<? super Component, Ink> confirmation) {
+        this.confirmation = Objects.requireNonNull(confirmation);
+    }
 
     /** @return If OK was chosen. */
     public boolean isConfirmed() {
@@ -612,7 +627,7 @@ public class InkEditor extends ModalFrame {
     }
 
     private void confirm() {
-        if(!isIdle()) {
+        if(!isIdle() || !ink.contentEquals(inkBefore) && !confirmation.test(this, getInk())) {
             return;
         }
         confirmed = true;

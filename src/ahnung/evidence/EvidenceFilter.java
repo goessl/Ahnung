@@ -1,55 +1,45 @@
 package ahnung.evidence;
 
-import ahnung.schema.Schema;
-import ahnung.schema.SchemaMigration;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 
 
 /**
  * Which evidence the evidence list shows: all, those of an evidence type,
- * those without type, or those missing required values.
+ * or those without type. Documents pass with one of their pages too, but their
+ * pages needn't have a type.
  */
 public final class EvidenceFilter implements Predicate<Evidence> {
 
     private enum Kind {
-        ALL, OF_TYPE, WITHOUT_TYPE, INCOMPLETE
+        ALL, OF_TYPE, WITHOUT_TYPE
     }
 
 
 
     private final Kind kind;
     private final String type;
-    private final Supplier<Schema> schema;
 
-    private EvidenceFilter(final Kind kind, final String type, final Supplier<Schema> schema) {
+    private EvidenceFilter(final Kind kind, final String type) {
         this.kind = kind;
         this.type = type;
-        this.schema = schema;
     }
 
 
 
     public static EvidenceFilter all() {
-        return new EvidenceFilter(Kind.ALL, null, null);
+        return new EvidenceFilter(Kind.ALL, null);
     }
 
     public static EvidenceFilter ofType(final String type) throws NullPointerException {
-        return new EvidenceFilter(Kind.OF_TYPE, Objects.requireNonNull(type), null);
+        return new EvidenceFilter(Kind.OF_TYPE, Objects.requireNonNull(type));
     }
 
     public static EvidenceFilter withoutType() {
-        return new EvidenceFilter(Kind.WITHOUT_TYPE, null, null);
-    }
-
-    /**
-     * @param schema the current schema, it says which attributes are required
-     */
-    public static EvidenceFilter incomplete(final Supplier<Schema> schema)
-            throws NullPointerException {
-        return new EvidenceFilter(Kind.INCOMPLETE, null, Objects.requireNonNull(schema));
+        return new EvidenceFilter(Kind.WITHOUT_TYPE, null);
     }
 
 
@@ -59,19 +49,34 @@ public final class EvidenceFilter implements Predicate<Evidence> {
         return kind == Kind.ALL;
     }
 
+    /** @return whether the evidence or one of its pages passes */
     @Override
     public boolean test(final Evidence evidence) {
         switch(kind) {
             case OF_TYPE:
-                return type.equals(evidence.getType());
+                return evidence.getParts().stream().anyMatch(this::testPart);
             case WITHOUT_TYPE:
-                return evidence.getType() == null;
-            case INCOMPLETE:
-                return !SchemaMigration.missing(schema.get(), evidence).isEmpty();
+                return evidence.getType() == null; //pages needn't have one
             case ALL:
             default:
                 return true;
         }
+    }
+
+    private boolean testPart(final Evidence part) {
+        return type.equals(part.getType());
+    }
+
+    /**
+     * @param document a document passing the filter
+     * @return the pages that pass themselves, null if it's only about the document
+     */
+    public List<Page> getPages(final Document document) {
+        if(kind != Kind.OF_TYPE) {
+            return null;
+        }
+        final List<Page> pages = document.getPages().stream().filter(this::testPart).collect(Collectors.toList());
+        return pages.isEmpty() ? null : pages;
     }
 
 
@@ -81,7 +86,6 @@ public final class EvidenceFilter implements Predicate<Evidence> {
         return Objects.hash(kind, type);
     }
 
-    /** Same kind and type: the schema doesn't count. */
     @Override
     public boolean equals(final Object obj) {
         if(this == obj) {
@@ -101,8 +105,6 @@ public final class EvidenceFilter implements Predicate<Evidence> {
                 return type;
             case WITHOUT_TYPE:
                 return "Without type";
-            case INCOMPLETE:
-                return "Missing required attributes";
             case ALL:
             default:
                 return "All evidence";

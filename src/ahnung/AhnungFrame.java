@@ -3,35 +3,32 @@ package ahnung;
 import ahnung.db.AhnungDatabase;
 import ahnung.db.DatabaseDialog;
 import ahnung.db.DatabaseFiles;
+import ahnung.evidence.Document;
+import ahnung.evidence.DocumentPanel;
+import ahnung.evidence.DropPlace;
 import ahnung.evidence.Evidence;
 import ahnung.evidence.EvidenceCellRenderer;
+import ahnung.evidence.EvidenceDragging;
 import ahnung.evidence.EvidenceFilter;
-import ahnung.evidence.EvidencePanel;
+import ahnung.evidence.EvidenceRows;
 import ahnung.evidence.ImageFiles;
-import ahnung.graph.Decision;
+import ahnung.evidence.Page;
+import ahnung.evidence.PagePanel;
 import ahnung.graph.Entity;
 import ahnung.graph.GraphPanel;
 import ahnung.graph.InstanceKey;
 import ahnung.graph.Member;
-import ahnung.matricula.MatriculaOnline;
-import ahnung.transcription.ApiSettings;
+import ahnung.matricula.MatriculaBook;
+import ahnung.matricula.MatriculaImport;
 import ahnung.report.ReportDialog;
-import ahnung.schema.Schema;
-import ahnung.schema.SchemaChange;
-import ahnung.schema.SchemaEditor;
-import ahnung.schema.SchemaMigration;
-import betterswing.blobs.ImmutableFileBlob;
-import betterswing.editor.Confirmed;
+import ahnung.transcription.ApiSettings;
+import betterswing.editor.EditorComponent;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Cursor;
 import java.awt.Dimension;
-import java.awt.FontMetrics;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
-import java.awt.Insets;
 import java.awt.Rectangle;
-import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -44,55 +41,52 @@ import java.io.IOException;
 import java.net.URI;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.ExecutionException;
-import java.util.logging.Level;
-import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import javax.swing.AbstractAction;
+import javax.swing.AbstractButton;
 import javax.swing.Box;
 import javax.swing.ButtonGroup;
 import javax.swing.DefaultComboBoxModel;
-import javax.swing.DefaultListCellRenderer;
-import javax.swing.JDialog;
 import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
-import javax.swing.JProgressBar;
+import javax.swing.JPopupMenu;
 import javax.swing.JRadioButtonMenuItem;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import javax.swing.SwingWorker;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.event.ListDataEvent;
 import javax.swing.event.ListDataListener;
+import static ahnung.evidence.Describer.count;
 
 
 
 /**
  * The main window: the evidence list at the left, the knowledge graph merged
  * from it at the right, the menus and the search above. Opens a database
- * first, chosen in the start dialog or given as argument.
+ * first, chosen in the start dialog or given as argument. While it's only
+ * looked at, all that changes something is gone.
  */
 public class AhnungFrame extends JFrame {
 
-    private static final Logger LOGGER = Logger.getLogger(AhnungFrame.class.getName());
-
     private final Project project = new Project();
     private final EvidenceCellRenderer evidenceRenderer = new EvidenceCellRenderer();
-    /** The evidence passing the chosen filter and matching the search, what the list shows. */
+    /** The evidence passing the chosen filter and matching the search. */
     private final FilteredListModel<Evidence> shownEvidence = new FilteredListModel<>(project.getEvidence());
+    /** What the list shows: this evidence, and the pages of the expanded documents. */
+    private final EvidenceRows evidenceRows = new EvidenceRows(shownEvidence);
     private final DefaultComboBoxModel<EvidenceFilter> evidenceFilters = new DefaultComboBoxModel<>();
     /** what the evidence list shows, to tell whether it changed */
     private EvidenceFilter shownFilter = null;
@@ -103,46 +97,7 @@ public class AhnungFrame extends JFrame {
     /** searches when typing pauses */
     private final Timer searchTimer = new Timer(150, e -> applySearch());
     private Search search = Search.NONE;
-    /** The last Matricula Online page downloaded, to go on with the next. */
-    private String lastMatriculaPage = "";
-
-
-
-    /** A text field showing a hint while it's empty. */
-    private static final class HintField extends JTextField {
-        private final String hint;
-
-        HintField(final String hint, final int columns) {
-            super(columns);
-            this.hint = hint;
-        }
-
-        /** Else the menu bar would stretch it. */
-        @Override
-        public Dimension getMaximumSize() {
-            return getPreferredSize();
-        }
-
-        @Override
-        protected void paintComponent(final Graphics g) {
-            super.paintComponent(g);
-            if(getText().isEmpty()) {
-                final Graphics2D g2 = (Graphics2D)g.create();
-                try {
-                    g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-                            RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-                    g2.setColor(Color.GRAY);
-                    g2.setFont(getFont());
-                    final Insets insets = getInsets();
-                    final FontMetrics metrics = g2.getFontMetrics();
-                    g2.drawString(hint, insets.left + 2,
-                            (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent());
-                } finally {
-                    g2.dispose();
-                }
-            }
-        }
-    }
+    private final MatriculaImport matricula = new MatriculaImport(project);
 
 
 
@@ -156,23 +111,9 @@ public class AhnungFrame extends JFrame {
         settings.addActionListener(e -> ApiSettings.show(this));
         mFile.insert(settings, mFile.getPopupMenu().getComponentIndex(sExit));
 
-        cbEvidenceFilter.setRenderer(new DefaultListCellRenderer() {
-            @Override
-            public Component getListCellRendererComponent(final JList<?> list,
-                    final Object value, final int index,
-                    final boolean isSelected, final boolean cellHasFocus) {
-                String text = String.valueOf(value);
-                if(value instanceof EvidenceFilter) {
-                    int count = 0;
-                    for(final Evidence evidence : project.getEvidence()) {
-                        count += ((EvidenceFilter)value).test(evidence) ? 1 : 0;
-                    }
-                    text += " (" + count + ")";
-                }
-                return super.getListCellRendererComponent(list, text, index, isSelected, cellHasFocus);
-            }
-        });
-        cbEvidenceFilter.addActionListener(e -> onEvidenceFilter());
+        cbEvidenceFilter.setRenderer(new TextRenderer<EvidenceFilter>(filter -> filter==null ? ""
+                : filter + " (" + project.getEvidence().stream().filter(filter::test).count() + ")"));
+        cbEvidenceFilter.addActionListener(e -> showEvidence());
         updateEvidenceFilters();
         project.getEvidence().addListDataListener(new ListDataListener() { //counts
             @Override
@@ -189,10 +130,7 @@ public class AhnungFrame extends JFrame {
             }
         });
 
-        evidenceRenderer.setSchema(project.getSchema());
         lEvidenceList.setCellRenderer(evidenceRenderer);
-        updateEvidenceButtons();
-        updateGraphItems();
         updateEvidenceHeight();
         spEvidenceList.getViewport().addComponentListener(new ComponentAdapter() {
             @Override
@@ -208,33 +146,38 @@ public class AhnungFrame extends JFrame {
         lEvidenceList.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(final MouseEvent e) {
-                if(e.getClickCount()==2 && SwingUtilities.isLeftMouseButton(e)) {
-                    final int index = lEvidenceList.locationToIndex(e.getPoint());
-                    if(index>=0 && lEvidenceList.getCellBounds(index, index).contains(e.getPoint())) {
-                        editEvidence(shownEvidence.toSourceIndex(index), -1);
-                    }
+                final int row = Lists.rowAt(lEvidenceList, e);
+                if(row<0 || !SwingUtilities.isLeftMouseButton(e)) {
+                    return;
+                }
+                if(evidenceRows.getElementAt(row) instanceof Document && EvidenceCellRenderer.isOnSign(e.getX())) {
+                    expandEvidence(row, !evidenceRows.isExpanded(row));
+                } else if(e.getClickCount() == 2) {
+                    editEvidence(evidenceRows.getElementAt(row));
                 }
             }
-        });
-        lEvidenceList.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "remove");
-        lEvidenceList.getActionMap().put("remove", new AbstractAction() {
             @Override
-            public void actionPerformed(final ActionEvent e) {
-                onEvidenceListRemove(e);
+            public void mousePressed(final MouseEvent e) {
+                showEvidenceMenu(e);
+            }
+            @Override
+            public void mouseReleased(final MouseEvent e) { //when depends on the system
+                showEvidenceMenu(e);
             }
         });
-        lEvidenceList.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "edit");
-        lEvidenceList.getActionMap().put("edit", new AbstractAction() {
-            @Override
-            public void actionPerformed(final ActionEvent e) {
-                onEvidenceListEdit(e);
+        EvidenceDragging.install(lEvidenceList, evidenceRenderer, (dragged, row, x, y) -> evidenceRows.getDropPlace(
+                dragged, row, y, EvidenceCellRenderer.isOutdented(x), showsAll()), this::moveEvidence);
+        bind(lEvidenceList, KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0), "expand", () -> onEvidenceExpand(true));
+        bind(lEvidenceList, KeyStroke.getKeyStroke(KeyEvent.VK_LEFT, 0), "collapse", () -> onEvidenceExpand(false));
+        bind(lEvidenceList, KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "remove", () -> {
+            if(btEvidenceListRemove.isEnabled()) {
+                onEvidenceListRemove(null);
             }
         });
+        bind(lEvidenceList, KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "edit", () -> onEvidenceListEdit(null));
 
         initKeys();
         miConflicts.setToolTipText("Lists the entities whose evidence conflicts, at the left of the graph");
-        miMatches.setToolTipText("Lists entities that may be the same, at the right of the graph, to decide on them");
-        miDecisions.setToolTipText("What you merged and separated by hand, to take it back");
 
         pGraph.setChangeListener(() -> {
             updateSearchStatus();
@@ -243,17 +186,19 @@ public class AhnungFrame extends JFrame {
         });
         pGraph.setProject(project);
         pGraph.setEvidenceOpener(this::openEvidence);
-        pGraph.addSelectionListener(e -> onGraphSelection());
+        pGraph.setSelectionListener(this::onGraphSelection);
         project.addPropertyChangeListener(e -> {
             if(Project.DATABASE_PROPERTY.equals(e.getPropertyName())) {
-                clearSearch(); //of the one before
-                setEvidenceFilter(EvidenceFilter.all());
-                lastMatriculaPage = "";
+                evidenceRows.collapseAll(); //of the one before
+                clearSearch();
+                cbEvidenceFilter.setSelectedItem(EvidenceFilter.all());
                 updateTitle();
+            } else if(Project.VIEWING_PROPERTY.equals(e.getPropertyName())) {
+                updateViewing();
             } else if(Project.SCHEMA_PROPERTY.equals(e.getPropertyName())) {
-                evidenceRenderer.setSchema(project.getSchema());
                 updateEvidenceFilters();
-                shownEvidence.refilter(); //required fields may have changed
+                shownEvidence.refilter(); //types may be renamed
+                evidenceRows.refresh();
                 lEvidenceList.repaint();
             }
         });
@@ -264,7 +209,7 @@ public class AhnungFrame extends JFrame {
         setLocationRelativeTo(null);
         pMain.setResizeWeight(0.2);
         pMain.setDividerLocation(330);
-        updateTitle();
+        updateViewing();
     }
 
 
@@ -274,6 +219,8 @@ public class AhnungFrame extends JFrame {
         setKeys(mFile, 'F', null);
         setKeys(miNew, 'N', KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK));
         setKeys(miOpen, 'O', KeyStroke.getKeyStroke(KeyEvent.VK_O, InputEvent.CTRL_DOWN_MASK));
+        setKeys(miView, 'K', null);
+        setKeys(miMode, 'D', null);
         setKeys(miAdd, 'I', KeyStroke.getKeyStroke(KeyEvent.VK_I, InputEvent.CTRL_DOWN_MASK));
         setKeys(miMatricula, 'M', null);
         setKeys(miReport, 'E', KeyStroke.getKeyStroke(KeyEvent.VK_E, InputEvent.CTRL_DOWN_MASK));
@@ -282,6 +229,9 @@ public class AhnungFrame extends JFrame {
         setKeys(mEdit, 'E', null);
         setKeys(miSchema, 'S', null);
         setKeys(miMerge, 'M', KeyStroke.getKeyStroke(KeyEvent.VK_M, InputEvent.CTRL_DOWN_MASK));
+        setKeys(miCombine, 'C', KeyStroke.getKeyStroke(KeyEvent.VK_G, InputEvent.CTRL_DOWN_MASK));
+        setKeys(miTakeOut, 'T', KeyStroke.getKeyStroke(KeyEvent.VK_G,
+                InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
         setKeys(miSeparate, 'P', KeyStroke.getKeyStroke(KeyEvent.VK_M,
                 InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK));
         setKeys(miFind, 'F', KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK));
@@ -374,8 +324,7 @@ public class AhnungFrame extends JFrame {
         if(!entered.equals(search)) {
             search = entered;
             showEvidence();
-            pGraph.setSearch(search);
-            updateSearchStatus();
+            pGraph.setSearch(search); //tells to update the status
         }
     }
 
@@ -397,14 +346,11 @@ public class AhnungFrame extends JFrame {
             lSearch.setText("");
             return;
         }
-        int evidence = 0;
-        for(int i=0; i<project.getEvidence().getSize(); ++i) {
-            evidence += search.matches(project.getEvidence().getElementAt(i)) ? 1 : 0;
-        }
+        final long evidence = project.getEvidence().stream().filter(search::matches).count();
         final int entities = pGraph.getMatchCount();
         final int revealed = pGraph.getRevealedMatch();
         lSearch.setText((revealed>0 ? "entity " + revealed + " of " + entities
-                         : entities + (entities==1 ? " entity" : " entities"))
+                         : count(entities, "entity", "entities"))
                 + " · " + evidence + " evidence");
         lSearch.setForeground(entities+evidence == 0 ? new Color(176, 0, 0) : Color.DARK_GRAY);
     }
@@ -429,38 +375,37 @@ public class AhnungFrame extends JFrame {
 
     private void updateTitle() {
         final AhnungDatabase database = project.getDatabase();
-        setTitle((database!=null ? database.getName() + " – " : "") + "Ahnung");
+        setTitle((database!=null ? database.getName() + (project.isViewing() ? " (view only)" : "") + " – " : "")
+                + "Ahnung");
     }
 
-    private void showError(final String title, final Exception ex) {
-        showError(this, title, ex);
-    }
-
-    private static void showError(final Component parent, final String title, final Exception ex) {
-        LOGGER.log(Level.INFO, title, ex);
-        final String message = ex instanceof SQLException
-                               ? SqlExceptions.describe((SQLException)ex)
-                               : ex.getMessage();
-        JOptionPane.showMessageDialog(parent, message, title, JOptionPane.ERROR_MESSAGE);
-    }
-
-    private static JScrollPane textList(final String intro, final List<String> lines) {
-        final StringBuilder text = new StringBuilder(intro).append("\n\n");
-        for(final String line : lines) {
-            text.append("• ").append(line).append('\n');
+    /** What would change something is shown only while that's possible. */
+    private void updateViewing() {
+        final boolean editing = !project.isViewing();
+        for(final JComponent component : new JComponent[]{sAdd, miAdd, miMatricula, miSchema, sMerge, miMerge,
+                miSeparate, sCombine, miCombine, miTakeOut, sFind, pEvidenceListBelow}) {
+            component.setVisible(editing);
         }
-        final JTextArea area = new JTextArea(text.toString(), Math.min(16, lines.size() + 3), 70);
-        area.setEditable(false);
-        area.setLineWrap(true);
-        area.setWrapStyleWord(true);
-        area.setCaretPosition(0);
-        return new JScrollPane(area);
+        for(final JMenuItem item : new JMenuItem[]{miAdd, miMatricula, miSchema}) {
+            item.setEnabled(editing); //else their keys would still work
+        }
+        lEvidenceList.setDragEnabled(editing);
+        updateEvidenceButtons();
+        updateGraphItems();
+
+        miMode.setText(editing ? "Only look at this database" : "Edit this database");
+        miMode.setToolTipText(editing ? "Goes on without the possibility to change anything, e.g. by mistake"
+                                      : "Goes on with the possibility to change something");
+        miMatches.setToolTipText("Lists entities that may be the same, at the right of the graph"
+                + (editing ? ", to decide on them" : ""));
+        miDecisions.setToolTipText("What was merged and separated by hand" + (editing ? ", to take it back" : ""));
+        updateTitle();
     }
 
     private static void showWarnings(final Component parent, final List<String> warnings) {
         if(!warnings.isEmpty()) {
             JOptionPane.showMessageDialog(parent,
-                    textList("The schema hasn't got the type of this evidence, it's shown without type:",
+                    Question.list("The schema hasn't got the type of this evidence, it's shown without type:",
                             warnings),
                     "Unknown evidence types", JOptionPane.WARNING_MESSAGE);
         }
@@ -477,19 +422,12 @@ public class AhnungFrame extends JFrame {
             evidenceFilters.addElement(EvidenceFilter.ofType(type.getName()));
         }
         evidenceFilters.addElement(EvidenceFilter.withoutType());
-        evidenceFilters.addElement(EvidenceFilter.incomplete(project::getSchema));
-        evidenceFilters.setSelectedItem(evidenceFilters.getIndexOf(chosen) >= 0
-                ? evidenceFilters.getElementAt(evidenceFilters.getIndexOf(chosen))
-                : evidenceFilters.getElementAt(0));
+        evidenceFilters.setSelectedItem(evidenceFilters.getIndexOf(chosen)>=0 ? chosen : EvidenceFilter.all());
     }
 
     private EvidenceFilter getEvidenceFilter() {
         final Object chosen = evidenceFilters.getSelectedItem();
         return chosen instanceof EvidenceFilter ? (EvidenceFilter)chosen : EvidenceFilter.all();
-    }
-
-    private void onEvidenceFilter() {
-        showEvidence();
     }
 
     /**
@@ -504,30 +442,83 @@ public class AhnungFrame extends JFrame {
         }
         shownFilter = filter;
         shownSearch = matching;
-        final List<Evidence> selected = lEvidenceList.getSelectedValuesList();
+        final Set<String> selected = getSelectedEvidence();
         shownEvidence.setFilter(evidence -> filter.test(evidence) && matching.matches(evidence));
-        final List<Integer> indices = new ArrayList<>();
-        for(final Evidence evidence : selected) {
-            final int index = shownEvidence.toShownIndex(project.getEvidence().indexOf(evidence));
-            if(index >= 0) {
-                indices.add(index);
-            }
-        }
-        lEvidenceList.setSelectedIndices(indices.stream().mapToInt(Integer::intValue).toArray());
+        evidenceRows.setFinder(document -> findPages(document, filter, matching));
+        setSelectedEvidence(selected);
         updateEvidenceButtons();
+    }
+
+    /** @return the pages a shown document is there for, null if it's for all */
+    private static List<Page> findPages(final Document document, final EvidenceFilter filter, final Search search) {
+        final List<Page> passing = filter.getPages(document), matching = search.getPages(document);
+        if(passing==null || matching==null) {
+            return passing!=null ? passing : matching;
+        }
+        final List<Page> both = new ArrayList<>(passing);
+        both.retainAll(matching);
+        return both.isEmpty() ? null : both; //one page passes, another matches
     }
 
     /** The buttons act on the selected evidence: without any they are off. */
     private void updateEvidenceButtons() {
         final boolean selected = !lEvidenceList.isSelectionEmpty();
-        final boolean all = showsAll();
+        final boolean all = showsAll(), editing = !project.isViewing();
         btEvidenceListEdit.setEnabled(selected);
-        btEvidenceListRemove.setEnabled(selected);
-        btEvidenceListUp.setEnabled(selected && all);
-        btEvidenceListDown.setEnabled(selected && all);
+        btEvidenceListRemove.setEnabled(selected && editing);
+        btEvidenceListUp.setEnabled(selected && all && editing);
+        btEvidenceListDown.setEnabled(selected && all && editing);
         final String hidden = "Show all evidence, without search, to reorder it";
         btEvidenceListUp.setToolTipText(all ? "Up" : hidden);
         btEvidenceListDown.setToolTipText(all ? "Down" : hidden);
+
+        final Document document = getOnlySelectedDocument();
+        final List<Evidence> documents = getSelectedDocuments();
+        final List<Page> pages = getSelectedPages();
+        miCombine.setEnabled(editing && !pages.isEmpty() && (documents.isEmpty() || document!=null));
+        miCombine.setText(document!=null && !pages.isEmpty() ? "Combine with " + quoted(document)
+                                                             : "Combine into document…");
+        miTakeOut.setEnabled(editing && (documents.stream().anyMatch(d -> !d.getPages().isEmpty())
+                || Arrays.stream(lEvidenceList.getSelectedIndices())
+                        .anyMatch(row -> evidenceRows.getDocument(row) != null)));
+        miTakeOut.setText(documents.isEmpty() ? "Take out of document" : "Split into single pages…");
+    }
+
+    /** @return its label in quotes, cut if it's long, else e.g. "the page": for menus and buttons */
+    private static String quoted(final Evidence evidence) {
+        final String label = evidence.getLabel();
+        return label==null ? evidence.getMention()
+                : "“" + (label.length()>40 ? label.substring(0, 39) + "…" : label) + "”";
+    }
+
+    /** @param label of the evidence it's about, null if it has none */
+    private static String titled(final String title, final String label) {
+        return title + (label!=null ? ": " + label : "");
+    }
+
+    private List<Evidence> getSelectedDocuments() {
+        return lEvidenceList.getSelectedValuesList().stream()
+                .filter(evidence -> evidence instanceof Document).collect(Collectors.toList());
+    }
+
+    /** @return the selected document if it's the only one, else null */
+    private Document getOnlySelectedDocument() {
+        final List<Evidence> documents = getSelectedDocuments();
+        return documents.size()==1 ? (Document)documents.get(0) : null;
+    }
+
+    /** @return the selected pages in list order, without those of selected documents */
+    private List<Page> getSelectedPages() {
+        final Set<String> selected = getSelectedEvidence();
+        final List<Page> pages = new ArrayList<>();
+        for(final int row : lEvidenceList.getSelectedIndices()) {
+            final Evidence evidence = evidenceRows.getElementAt(row);
+            final Document document = evidenceRows.getDocument(row);
+            if(evidence instanceof Page && (document==null || !selected.contains(document.getId()))) {
+                pages.add((Page)evidence);
+            }
+        }
+        return pages;
     }
 
     /** @return whether the list shows all evidence: only then it can be reordered */
@@ -535,66 +526,139 @@ public class AhnungFrame extends JFrame {
         return getEvidenceFilter().isAll() && search.isEmpty();
     }
 
-    /** @param filter filter to choose, it's shown if the schema offers it */
-    private void setEvidenceFilter(final EvidenceFilter filter) {
-        if(evidenceFilters.getIndexOf(filter) >= 0) {
-            evidenceFilters.setSelectedItem(evidenceFilters.getElementAt(evidenceFilters.getIndexOf(filter)));
+    /** Selects evidence, shown if filtered out and pages with their document expanded. */
+    private void selectEvidence(final Collection<String> ids) {
+        if(!expandTo(ids)) {
+            clearSearch();
+        }
+        if(!expandTo(ids)) {
+            cbEvidenceFilter.setSelectedItem(EvidenceFilter.all());
+            expandTo(ids);
+        }
+        setSelectedEvidence(ids);
+        final int[] rows = lEvidenceList.getSelectedIndices();
+        if(rows.length > 0) {
+            lEvidenceList.ensureIndexIsVisible(rows[rows.length - 1]);
+            lEvidenceList.ensureIndexIsVisible(rows[0]);
         }
     }
 
-    /** @param index project index of the evidence to select, shown if filtered out */
-    private void selectEvidence(final int index) {
-        if(shownEvidence.toShownIndex(index) < 0) {
-            clearSearch();
+    /**
+     * Expands the documents of pages, as far as the search and the filter show them.
+     *
+     * @param ids ids of documents and pages
+     * @return whether all of them are shown now
+     */
+    private boolean expandTo(final Collection<String> ids) {
+        boolean all = true;
+        for(final String id : ids) {
+            final Document document = project.getDocumentOf(id);
+            if(document!=null && evidenceRows.indexOf(id)<0) {
+                evidenceRows.setExpanded(document.getId(), true);
+            }
+            all &= evidenceRows.indexOf(id) >= 0;
         }
-        if(shownEvidence.toShownIndex(index) < 0) {
-            setEvidenceFilter(EvidenceFilter.all());
+        return all;
+    }
+
+    /** @return the ids of the selected documents and pages in list order */
+    private Set<String> getSelectedEvidence() {
+        return lEvidenceList.getSelectedValuesList().stream().map(Evidence::getId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /** @param ids ids of the evidence to select, if shown */
+    private void setSelectedEvidence(final Collection<String> ids) {
+        lEvidenceList.setSelectedIndices(evidenceRows.indicesOf(ids));
+    }
+
+    /** Shows or hides the pages of the document in the row, the selection stays. */
+    private void expandEvidence(final int row, final boolean expand) {
+        final Set<String> selected = getSelectedEvidence(); //rows added before a selected one would be selected too
+        evidenceRows.setExpanded(evidenceRows.getElementAt(row).getId(), expand);
+        setSelectedEvidence(selected);
+    }
+
+    /** → and ← in the evidence list: like in a tree, ← goes from a page to its document. */
+    private void onEvidenceExpand(final boolean expand) {
+        final int row = lEvidenceList.getLeadSelectionIndex();
+        if(row<0 || row>=evidenceRows.getSize()) {
+            return;
         }
-        final int shown = shownEvidence.toShownIndex(index);
-        if(shown >= 0) {
+        final Document document = evidenceRows.getDocument(row);
+        if(document == null) {
+            expandEvidence(row, expand);
+        } else if(!expand) {
+            final int shown = evidenceRows.indexOf(document.getId());
             lEvidenceList.setSelectedIndex(shown);
             lEvidenceList.ensureIndexIsVisible(shown);
         }
     }
 
-    /** @return the project indices of the selected evidence */
-    private int[] getSelectedEvidence() {
-        return shownEvidence.toSourceIndices(lEvidenceList.getSelectedIndices());
-    }
-
-    /** @param indices project indices of the evidence to select, if shown */
-    private void setSelectedEvidence(final int[] indices) {
-        final List<Integer> shown = new ArrayList<>();
-        for(final int index : indices) {
-            final int i = shownEvidence.toShownIndex(index);
-            if(i >= 0) {
-                shown.add(i);
-            }
+    /** The menu of the evidence list on a right click: what the buttons below and the Edit menu do. */
+    private void showEvidenceMenu(final MouseEvent e) {
+        final int row = Lists.rowAt(lEvidenceList, e);
+        if(!e.isPopupTrigger() || row<0) {
+            return;
         }
-        lEvidenceList.setSelectedIndices(shown.stream().mapToInt(Integer::intValue).toArray());
+        if(!lEvidenceList.isSelectedIndex(row)) {
+            lEvidenceList.setSelectedIndex(row);
+        }
+        final JPopupMenu menu = new JPopupMenu();
+        menu.add(menuItem(project.isViewing() ? "Look at…" : "Edit…", btEvidenceListEdit));
+        if(!project.isViewing()) {
+            menu.addSeparator();
+            menu.add(menuItem(miCombine.getText(), miCombine));
+            menu.add(menuItem(miTakeOut.getText(), miTakeOut));
+            menu.addSeparator();
+            menu.add(menuItem("Remove…", btEvidenceListRemove));
+        }
+        menu.show(lEvidenceList, e.getX(), e.getY());
     }
 
-    /** Moves the selected evidence one up or down, if the list shows all. */
+    /** @return an item doing the same as the button */
+    private static JMenuItem menuItem(final String text, final AbstractButton button) {
+        final JMenuItem item = new JMenuItem(text);
+        item.setEnabled(button.isEnabled());
+        item.addActionListener(e -> button.doClick(0));
+        return item;
+    }
+
+    /** Moves the selected evidence one up or down, pages in their document, if the list shows all. */
     private void moveEvidence(final boolean up) {
         if(!showsAll()) { //hidden evidence is in between
             return;
         }
-        final int[] indices = getSelectedEvidence();
-        try {
-            project.moveEvidence(indices, up);
-        } catch(final SQLException ex) {
-            showError("Storing the order failed", ex);
+        final Set<String> selected = getSelectedEvidence();
+        store("Storing the order failed", () -> project.moveEvidence(selected, up));
+        selectEvidence(selected);
+    }
+
+    /**
+     * Moves evidence to where it was dropped. The list isn't scrolled and no
+     * document expanded, to go on with the next: if the page isn't shown any
+     * more its document is selected.
+     */
+    private void moveEvidence(final Evidence dragged, final DropPlace place) {
+        final String id = dragged.getId();
+        final Document document = project.getDocumentOf(id);
+        if(document!=null && !document.getId().equals(place.getDocumentId()) && !confirmInkLoss(Collections.singleton(id), "Move page", "Move")) {
+            return;
         }
-        setSelectedEvidence(indices);
+        if(store("Storing failed", () -> project.moveEvidenceTo(id, place.getDocumentId(), place.getIndex()))) {
+            setSelectedEvidence(Collections.singleton(evidenceRows.indexOf(id)>=0 ? id : place.getDocumentId()));
+        }
     }
 
     private void onEvidenceSelection() {
         updateEvidenceButtons();
         final Set<String> ids = new HashSet<>();
         for(final Evidence evidence : lEvidenceList.getSelectedValuesList()) {
-            ids.add(evidence.getId());
+            for(final Page page : evidence.getPages()) {
+                ids.add(page.getId());
+            }
         }
-        pGraph.setHighlightedEvidence(ids);
+        pGraph.setHighlightedPages(ids);
     }
 
     /** The items of the Edit menu act on the selected entities, like the buttons above the graph. */
@@ -608,109 +672,266 @@ public class AhnungFrame extends JFrame {
         final Set<String> ids = new HashSet<>();
         for(final Entity entity : pGraph.getSelectedEntities()) {
             for(final Member member : entity.getMembers()) {
-                ids.add(member.getEvidence().getId());
+                ids.add(member.getEvidence().getId()); //its document too
+                ids.add(member.getPage().getId());
             }
         }
         evidenceRenderer.setHighlighted(ids);
         lEvidenceList.repaint();
     }
 
+    /** @return whether it was stored, else cancelled or only looked at */
+    private boolean editEvidence(final Evidence evidence) {
+        return evidence instanceof Document ? editDocument((Document)evidence) : editPage((Page)evidence, -1);
+    }
+
     /**
-     * Edits until stored or cancelled: if storing fails, the edit isn't lost.
+     * Edits until it's stored or cancelled.
      *
-     * @param index evidence index
-     * @param instanceId object to show first, -1 for any
      * @return whether it was stored, else cancelled
      */
-    private boolean editEvidence(final int index, final int instanceId) {
-        final Evidence stored = project.getEvidence().get(index);
-        final EvidencePanel panel = new EvidencePanel(project.getSchema());
-        panel.set(stored);
-        panel.selectInstance(instanceId);
-        while(true) { //the same panel again: it knows what was changed
-            final Confirmed<Evidence> edited = EditorFrame.showEditFrame(
-                    this, "Edit evidence: " + stored, panel);
-            if(edited.isEmpty()) {
-                return false;
-            }
-            try {
-                project.setEvidence(index, edited.get(), panel.getIdMapping());
-                return true;
-            } catch(final SQLException ex) {
-                showError("Storing failed", ex);
-            }
+    private <T, P extends JComponent & EditorComponent<T>> boolean edit(final String title, final P panel,
+                                                                        final Storing.Storer<T> storer) {
+        return Storing.storeEntered(this, "Storing failed", () -> EditorFrame.showEditFrame(this, title, panel), storer);
+    }
+
+    /**
+     * Edits stored evidence like above, or only shows it if it can't be changed.
+     *
+     * @param noun what it is
+     * @param label what it's called, null if it has none
+     * @return whether it was stored, else cancelled or only looked at
+     */
+    private <T, P extends JComponent & EditorComponent<T>> boolean editStored(final String noun, final String label,
+                                                                              final P panel,
+                                                                              final Storing.Storer<T> storer) {
+        if(project.isViewing()) {
+            EditorFrame.showViewFrame(this,
+                    titled(Character.toUpperCase(noun.charAt(0)) + noun.substring(1), label), panel);
+            return false;
         }
+        return edit(titled("Edit " + noun, label), panel, storer);
+    }
+
+    /** @return whether it succeeded, else the user was told why, see {@link Storing#store} */
+    private boolean store(final String failed, final Storing.Change change) {
+        return Storing.store(this, failed, change);
+    }
+
+    /**
+     * What a page of a document is can still be entered if it wasn't yet: they
+     * are added all at once.
+     *
+     * @param stored page of the project
+     * @param instanceId object to show first, -1 for any
+     * @return whether it was stored, else cancelled or only looked at
+     */
+    private boolean editPage(final Page stored, final int instanceId) {
+        final PagePanel panel;
+        final boolean inDocument = project.getDocumentOf(stored.getId()) != null;
+        if(inDocument && stored.isAsLoaded() && !project.isViewing()) {
+            panel = PagePanel.ofNew(project.getSchema(), stored);
+        } else {
+            panel = new PagePanel(project.getSchema());
+            panel.set(stored);
+        }
+        panel.selectInstance(instanceId);
+        return editStored("evidence", stored.getLabel()!=null || inDocument ? project.getPageName(stored.getId()) : null,
+                panel, page -> project.setPage(page, panel.getIdMapping()));
+    }
+
+    /** @return whether it was stored, else cancelled or only looked at */
+    private boolean editDocument(final Document stored) {
+        final DocumentPanel panel = new DocumentPanel(project.getSchema());
+        panel.set(stored);
+        return editStored("document", stored.getLabel(), panel, project::setDocument);
     }
 
     private void openEvidence(final InstanceKey key) {
-        for(int i=0; i<project.getEvidence().size(); ++i) {
-            if(project.getEvidence().get(i).getId().equals(key.getEvidenceId())) {
-                final int shown = shownEvidence.toShownIndex(i);
-                if(shown >= 0) { //a filtered out one isn't selected, the filter stays
-                    lEvidenceList.setSelectedIndex(shown);
-                    lEvidenceList.ensureIndexIsVisible(shown);
-                }
-                editEvidence(i, key.getInstanceId());
+        final Page page = project.getPage(key.getPageId());
+        if(page == null) {
+            return;
+        }
+        final Set<String> id = Collections.singleton(page.getId());
+        if(expandTo(id)) { //a filtered out one isn't selected, the filter stays
+            selectEvidence(id);
+        }
+        editPage(page, key.getInstanceId());
+    }
+
+    /**
+     * Adds new pages on their own, one dialog each: type and attributes are entered
+     * completely first, they're hard to change later; then its objects, or
+     * later. Cancelling stops adding.
+     */
+    private void addEvidence(final List<Page> added) {
+        for(int i=0; i<added.size(); ++i) {
+            final String title = titled("New evidence" + (added.size()>1 ? " " + (i+1) + " of " + added.size() : ""),
+                    added.get(i).getLabel());
+            if(!edit(title, PagePanel.ofNew(project.getSchema(), added.get(i)), page -> selectEvidence(
+                    Collections.singleton(project.addEvidence(page).getId())))) {
                 return;
             }
         }
     }
 
     /**
-     * Adds new evidence, one dialog each: name and type are entered
-     * completely first, they're hard to change later; then its objects, or
-     * later. Cancelling stops adding.
+     * Adds a document: what it is is entered first, its pages are described
+     * later.
+     *
+     * @param pages its pages, new ones or of the project
+     * @param storer stores it and selects it
      */
-    private void addEvidence(final List<Evidence> added) {
-        for(int i=0; i<added.size(); ++i) {
-            final String title = "New evidence" + (added.size()>1 ? " " + (i+1) + " of " + added.size() : "")
-                    + ": " + added.get(i);
-            final EvidencePanel panel = EvidencePanel.ofNew(project.getSchema(), added.get(i));
-            while(true) { //the same panel again: it knows what was entered
-                final Confirmed<Evidence> entered = EditorFrame.showEditFrame(this, title, panel);
-                if(entered.isEmpty()) {
-                    return;
-                }
-                try {
-                    project.addEvidence(entered.get());
-                    selectEvidence(project.getEvidence().size() - 1);
-                    break;
-                } catch(final SQLException ex) {
-                    showError("Storing failed", ex);
-                }
-            }
+    private void addDocument(final List<Page> pages, final Storing.Storer<Document> storer) {
+        edit("New document of " + count(pages.size(), "page", "pages"), DocumentPanel.ofNew(project.getSchema(),
+                new Document(pages)), storer);
+    }
+
+    /** Shows a document just stored with its pages. */
+    private void showNew(final Document document) {
+        selectEvidence(Collections.singleton(document.getId()));
+        expandEvidence(evidenceRows.indexOf(document.getId()), true);
+    }
+
+    /**
+     * Asks how to add the images, unless there is only one way: to the
+     * selected document, as a new one, or each on its own.
+     */
+    private void addPages(final List<Page> added) {
+        final Document document = getDocumentToAddTo();
+        if(added.size()==1 && document==null) {
+            addEvidence(added);
+            return;
+        }
+        final String to = "Add to " + (document!=null ? quoted(document) : "");
+        final String combined = "New document", single = "Single pages";
+        final List<Object> options = new ArrayList<>();
+        final StringBuilder text = new StringBuilder("Add ")
+                .append(added.size()==1 ? quoted(added.get(0)) : added.size() + " images").append('?').append('\n');
+        if(document != null) {
+            options.add(to);
+            text.append("\n• ").append(to).append(": after its last page, to be described later");
+        }
+        if(added.size() > 1) {
+            options.add(combined);
+            text.append("\n• ").append(combined).append(": pages belonging together, e.g. of a book, to be described later");
+        }
+        options.add(single);
+        text.append("\n• ").append(single).append(": evidence on its own, e.g. photographs")
+            .append(added.size()==1 ? "" : ", described one after another");
+        options.add("Cancel");
+        final int answer = JOptionPane.showOptionDialog(this, text, "Add images", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.QUESTION_MESSAGE, null, options.toArray(), options.get(0));
+        final Object chosen = answer>=0 ? options.get(answer) : null;
+        if(to.equals(chosen)) {
+            store("Storing failed", () -> selectEvidence(project.addPages(
+                    document.getId(), document.getPages().size(), added).stream()
+                    .map(Page::getId).collect(Collectors.toList())));
+        } else if(combined.equals(chosen)) {
+            addDocument(added, entered -> showNew(project.addEvidence(entered)));
+        } else if(single.equals(chosen)) {
+            addEvidence(added);
         }
     }
 
+    /** @return the document if only it or pages of it are selected, else null */
+    private Document getDocumentToAddTo() {
+        Evidence only = null;
+        for(final int row : lEvidenceList.getSelectedIndices()) {
+            final Document document = evidenceRows.getDocument(row);
+            final Evidence evidence = document!=null ? document : evidenceRows.getElementAt(row);
+            if(only!=null && only!=evidence) {
+                return null;
+            }
+            only = evidence;
+        }
+        return only instanceof Document ? (Document)only : null;
+    }
 
+    /**
+     * Pages leaving their document take the ink stating its values with them.
+     *
+     * @return whether there is none, or the user accepts that it's lost
+     */
+    private boolean confirmInkLoss(final Collection<String> pageIds, final String title, final String action) {
+        final List<String> lost = project.getInkOnlyIn(pageIds);
+        return lost.isEmpty() || Question.confirm(this, title, Question.list(
+                "The values stay, but the ink marked for them on these pages gets lost:", lost), action);
+    }
+
+
+
+    /**
+     * Notes on possible matches are only stored with a decision.
+     *
+     * @return whether there are none without, or the user accepts that they're lost
+     */
+    private boolean confirmNotesLoss(final Component parent) {
+        final List<String> notes = pGraph.getUndecidedNotes();
+        return notes.isEmpty() || Question.confirm(parent, "Notes on possible matches", Question.list(
+                "You haven't decided yet whether they are the same, these notes get lost:", notes), "Discard");
+    }
 
     /**
      * Opens or creates the database and shows its content. The one open
      * before is closed then, it stays if this fails.
      *
      * @param parent for messages
-     * @return whether it's open now, else the user was told why
+     * @return whether it's open now, else the user was told why or stays with the one before
      */
-    boolean open(final Component parent, final DatabaseFiles files, final boolean create) {
+    boolean open(final Component parent, final DatabaseFiles files, final DatabaseDialog.Mode mode) {
+        final AhnungDatabase before = project.getDatabase();
+        if(before!=null && files.equals(before.getFiles()) && mode!=DatabaseDialog.Mode.CREATE) {
+            return reopen(parent, mode == DatabaseDialog.Mode.VIEW);
+        }
+        if(!confirmNotesLoss(parent)) {
+            return false;
+        }
         AhnungDatabase database = null;
         try {
-            database = create ? AhnungDatabase.create(files) : AhnungDatabase.open(files);
+            database = mode==DatabaseDialog.Mode.CREATE ? AhnungDatabase.create(files)
+                    : mode==DatabaseDialog.Mode.VIEW ? AhnungDatabase.view(files) : AhnungDatabase.open(files);
             showWarnings(parent, project.open(database));
             return true;
         } catch(final IOException | SQLException | RuntimeException ex) {
-            if(database!=null && project.getDatabase()==database) {
-                showError(parent, "Closing the database open before failed", ex);
-                return true;
+            final boolean opened = database!=null && project.getDatabase()==database;
+            Storing.showError(parent, opened ? "Closing the database open before failed" : "“" + files.getName()
+                    + "” can't be " + (mode==DatabaseDialog.Mode.CREATE ? "created" : "opened"), ex);
+            return opened;
+        }
+    }
+
+    /**
+     * Opens the same database again, to edit it or only to look at it. If this
+     * fails it stays as it was.
+     *
+     * @return whether it's open for that now, else the user was told why
+     */
+    private boolean reopen(final Component parent, final boolean viewing) {
+        final Set<String> selected = getSelectedEvidence();
+        final String name = project.getDatabase().getName();
+        final List<String> warnings;
+        try {
+            warnings = project.reopen(viewing);
+        } catch(final IOException | SQLException | RuntimeException ex) {
+            Storing.showError(parent, "“" + name + "” can't be " + (viewing ? "looked at" : "edited"), ex);
+            if(project.getDatabase() == null) { //not even as it was, e.g. its drive is gone
+                openFirst();
+            } else {
+                setSelectedEvidence(selected);
             }
-            if(database != null) {
-                try {
-                    database.close();
-                } catch(final SQLException closeEx) {
-                    ex.addSuppressed(closeEx);
-                }
-            }
-            showError(parent, "“" + files.getName() + "” can't be " + (create ? "created" : "opened"), ex);
             return false;
+        }
+        setSelectedEvidence(selected);
+        showWarnings(parent, warnings);
+        return true;
+    }
+
+    /** Asks for a database to work on, without one there is nothing to do. */
+    private void openFirst() {
+        if(!DatabaseDialog.show(this::open)) {
+            dispose();
+            System.exit(0);
         }
     }
 
@@ -726,7 +947,7 @@ public class AhnungFrame extends JFrame {
                     "Ahnung", JOptionPane.ERROR_MESSAGE);
             return false;
         }
-        return open(this, files, false);
+        return open(this, files, DatabaseDialog.Mode.EDIT);
     }
 
 
@@ -753,6 +974,8 @@ public class AhnungFrame extends JFrame {
         mFile = new javax.swing.JMenu();
         miNew = new javax.swing.JMenuItem();
         miOpen = new javax.swing.JMenuItem();
+        miView = new javax.swing.JMenuItem();
+        miMode = new javax.swing.JMenuItem();
         sAdd = new javax.swing.JPopupMenu.Separator();
         miAdd = new javax.swing.JMenuItem();
         miMatricula = new javax.swing.JMenuItem();
@@ -767,6 +990,9 @@ public class AhnungFrame extends JFrame {
         sMerge = new javax.swing.JPopupMenu.Separator();
         miMerge = new javax.swing.JMenuItem();
         miSeparate = new javax.swing.JMenuItem();
+        sCombine = new javax.swing.JPopupMenu.Separator();
+        miCombine = new javax.swing.JMenuItem();
+        miTakeOut = new javax.swing.JMenuItem();
         sFind = new javax.swing.JPopupMenu.Separator();
         miFind = new javax.swing.JMenuItem();
         mReview = new javax.swing.JMenu();
@@ -791,7 +1017,7 @@ public class AhnungFrame extends JFrame {
         cbEvidenceFilter.setToolTipText("Which evidence to show");
         pEvidenceList.add(cbEvidenceFilter, java.awt.BorderLayout.NORTH);
 
-        lEvidenceList.setModel(shownEvidence);
+        lEvidenceList.setModel(evidenceRows);
         spEvidenceList.setViewportView(lEvidenceList);
 
         pEvidenceList.add(spEvidenceList, java.awt.BorderLayout.CENTER);
@@ -879,6 +1105,23 @@ public class AhnungFrame extends JFrame {
             }
         });
         mFile.add(miOpen);
+
+        miView.setText("Look at database…");
+        miView.setToolTipText("Closes this database and goes on with another one, without changing it");
+        miView.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onView(evt);
+            }
+        });
+        mFile.add(miView);
+
+        miMode.setText("Only look at this database");
+        miMode.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onMode(evt);
+            }
+        });
+        mFile.add(miMode);
         mFile.add(sAdd);
 
         miAdd.setText("Add images…");
@@ -953,6 +1196,25 @@ public class AhnungFrame extends JFrame {
             }
         });
         mEdit.add(miSeparate);
+        mEdit.add(sCombine);
+
+        miCombine.setText("Combine into document…");
+        miCombine.setToolTipText("The selected pages belong together, e.g. those of a book");
+        miCombine.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onCombine(evt);
+            }
+        });
+        mEdit.add(miCombine);
+
+        miTakeOut.setText("Take out of document");
+        miTakeOut.setToolTipText("The selected pages are evidence on their own");
+        miTakeOut.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                onTakeOut(evt);
+            }
+        });
+        mEdit.add(miTakeOut);
         mEdit.add(sFind);
 
         miFind.setText("Find");
@@ -1023,11 +1285,10 @@ public class AhnungFrame extends JFrame {
 
 
     private void onEvidenceListAdd(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onEvidenceListAdd
-        final List<Evidence> added = new ArrayList<>();
-        for(final ImmutableFileBlob image : ImageFiles.chooseImages(this, true)) {
-            added.add(new Evidence(image));
+        final List<Page> added = ImageFiles.choosePages(this);
+        if(!added.isEmpty()) {
+            addPages(added);
         }
-        addEvidence(added);
     }//GEN-LAST:event_onEvidenceListAdd
 
     private void onNew(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onNew
@@ -1037,6 +1298,19 @@ public class AhnungFrame extends JFrame {
     private void onOpen(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onOpen
         DatabaseDialog.open(this, this::open);
     }//GEN-LAST:event_onOpen
+
+    private void onView(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onView
+        DatabaseDialog.view(this, this::open);
+    }//GEN-LAST:event_onView
+
+    private void onMode(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onMode
+        setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
+        try {
+            reopen(this, !project.isViewing());
+        } finally {
+            setCursor(null);
+        }
+    }//GEN-LAST:event_onMode
 
     private void onHelp(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onHelp
         Help.show(this, Help.Topic.CONTENTS);
@@ -1051,9 +1325,9 @@ public class AhnungFrame extends JFrame {
     }//GEN-LAST:event_onEvidenceListUp
 
     private void onEvidenceListEdit(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onEvidenceListEdit
-        for(final int i : getSelectedEvidence()) {
-            if(!editEvidence(i, -1)) {
-                break; //cancelling stops editing them
+        for(final Evidence evidence : lEvidenceList.getSelectedValuesList()) {
+            if(!editEvidence(evidence)) {
+                break; //cancelling stops editing them; looking at one is enough
             }
         }
     }//GEN-LAST:event_onEvidenceListEdit
@@ -1063,105 +1337,58 @@ public class AhnungFrame extends JFrame {
     }//GEN-LAST:event_onEvidenceListDown
 
     private void onEvidenceListRemove(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onEvidenceListRemove
-        final int[] indices = getSelectedEvidence();
-        if(indices.length == 0) {
+        final List<Evidence> removed = getSelectedDocuments();
+        final int documents = removed.size();
+        removed.addAll(getSelectedPages());
+        if(removed.isEmpty()) {
             return;
         }
-        boolean described = false;
-        for(final int i : indices) {
-            described |= !project.getEvidence().get(i).getSnippet().isEmpty();
-        }
+        final Evidence first = removed.get(0);
+        final int pages = removed.subList(0, documents).stream().mapToInt(d -> d.getPages().size()).sum();
+        final boolean described = removed.stream().flatMap(evidence -> evidence.getPages().stream())
+                .anyMatch(page -> !page.getSnippet().isEmpty());
+        final Set<String> ids = removed.stream().map(Evidence::getId).collect(Collectors.toSet());
+        final List<String> lostInk = project.getInkOnlyIn(ids);
         if(!Question.confirm(this, "Remove evidence",
-                "Remove " + (indices.length==1 ? project.getEvidence().get(indices[0]).toString()
-                                               : indices.length + " evidence")
-                + (described ? " with the knowledge deduced from it" : "")
-                + " from the database? This can't be undone.", "Remove")) {
+                "Remove " + (removed.size()>1 ? removed.size() + " evidence"
+                             : project.getDocumentOf(first.getId())!=null ? project.getPageName(first.getId())
+                             : first.getMention())
+                + (documents==0 ? "" : pages==1 ? " with its page" : " with all " + count(pages, "page", "pages"))
+                + (!described ? "" : (documents==0 ? " with" : " and") + " the knowledge deduced from it")
+                + " from the database? This can't be undone."
+                + (lostInk.isEmpty() ? "" : "\nThis ink gets lost too: " + String.join(", ", lostInk) + "."), "Remove")) {
             return;
         }
-        try {
-            project.removeEvidence(indices);
-        } catch(final SQLException ex) {
-            showError("Removing failed", ex);
-        }
+        store("Removing failed", () -> project.removeEvidence(ids));
     }//GEN-LAST:event_onEvidenceListRemove
 
 
 
-
     private void onMatricula(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onMatricula
-        final String title = "Add from Matricula Online";
-        final String problem = MatriculaOnline.problem(project.getSchema());
-        if(problem != null) { //checked first: the page's address is to be kept
-            JOptionPane.showMessageDialog(this, problem, title, JOptionPane.WARNING_MESSAGE);
-            return;
+        final MatriculaImport.Added added = matricula.ask(this, getDocumentToAddTo());
+        if(added != null) {
+            addMatricula(added);
         }
-        URI page = null;
-        String text = lastMatriculaPage;
-        while(page == null) {
-            text = (String)JOptionPane.showInputDialog(this, "Address of a Matricula Online page showing a scan, e.g.\n"
-                    + MatriculaOnline.EXAMPLE, title, JOptionPane.PLAIN_MESSAGE, null, null, text);
-            if(text == null) {
-                return;
-            }
-            try {
-                page = MatriculaOnline.parsePage(text);
-            } catch(final IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(this, ex.getMessage(), title, JOptionPane.ERROR_MESSAGE);
-            }
-        }
-        lastMatriculaPage = page.toString();
-        final ImmutableFileBlob scan = downloadMatricula(page, title);
-        if(scan == null) {
-            return;
-        }
-        final Schema schema = MatriculaOnline.withEvidenceType(project.getSchema());
-        if(schema != project.getSchema()) {
-            try {
-                project.setSchema(schema);
-            } catch(final SQLException ex) {
-                showError("Adding the evidence type " + MatriculaOnline.EVIDENCE_TYPE + " failed", ex);
-                return;
-            }
-        }
-        addEvidence(Collections.singletonList(MatriculaOnline.evidence(scan, page)));
     }//GEN-LAST:event_onMatricula
 
-    /**
-     * Downloads in the background while a dialog lets the user cancel.
-     *
-     * @return the scan, null if cancelled or failed: the user was told why
-     */
-    private ImmutableFileBlob downloadMatricula(final URI page, final String title) {
-        final JProgressBar progress = new JProgressBar();
-        progress.setIndeterminate(true);
-        final JOptionPane pane = new JOptionPane(new Object[]{"Downloading " + page + " …", progress},
-                JOptionPane.PLAIN_MESSAGE, JOptionPane.DEFAULT_OPTION, null, new Object[]{"Cancel"});
-        final JDialog dialog = pane.createDialog(this, title);
-        final SwingWorker<ImmutableFileBlob, Void> worker = new SwingWorker<ImmutableFileBlob, Void>() {
-            @Override
-            protected ImmutableFileBlob doInBackground() throws IOException {
-                return MatriculaOnline.download(page);
-            }
+    /** Adds a scan on its own or to the document of its book, at its place there. */
+    private void addMatricula(final MatriculaImport.Added added) {
+        edit(titled(added.getDocument()==null ? "New evidence" : "New page of " + added.getDocument(),
+                added.getPage().getLabel()), PagePanel.ofNew(added.getSchema(), added.getPage()),
+                entered -> selectEvidence(Collections.singleton(added.store(entered).getId())));
+    }
 
-            @Override
-            protected void done() {
-                dialog.dispose();
-            }
-        };
-        worker.execute();
-        dialog.setVisible(true); //until downloaded or cancelled
-        if(!worker.isDone()) {
-            worker.cancel(true);
-            return null;
+    /**
+     * Adds a scan as if it was downloaded.
+     *
+     * @param address of its page
+     * @param book what the page says about it
+     */
+    void addMatricula(final Page scan, final URI address, final MatriculaBook book) {
+        final MatriculaImport.Added added = matricula.place(this, scan, address, book, getDocumentToAddTo());
+        if(added != null) {
+            addMatricula(added);
         }
-        try {
-            return worker.get();
-        } catch(final ExecutionException ex) {
-            showError("Downloading failed", ex.getCause() instanceof Exception ? (Exception)ex.getCause() : ex);
-        } catch(final InterruptedException | CancellationException ex) {
-            //cancelled
-        }
-        return null;
     }
 
     private void onReport(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onReport
@@ -1180,6 +1407,9 @@ public class AhnungFrame extends JFrame {
         if(ModalFrame.isBlocked(this)) {
             return; //by the task bar while evidence is edited
         }
+        if(!confirmNotesLoss(this)) {
+            return;
+        }
         close();
         dispose();
         System.exit(0);
@@ -1190,70 +1420,64 @@ public class AhnungFrame extends JFrame {
         try {
             project.close();
         } catch(final SQLException ex) {
-            showError("Closing the database failed", ex);
+            Storing.showError(this, "Closing the database failed", ex);
         }
     }
 
 
 
     private void onSchema(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onSchema
-        final SchemaEditor editor = new SchemaEditor(project.getSchema(), project.getEvidence());
-        while(true) { //the same editor again: it knows what was renamed
-            final Confirmed<SchemaChange> edited = EditorDialog.showEditDialog(this, "Edit schema", editor);
-            if(edited.isEmpty() || edited.get().changesNothing(project.getSchema())) {
-                return;
-            }
-            final SchemaChange change = edited.get();
-            final List<Evidence> renamed = change.rename(project.getEvidence());
-            final List<String> renames = change.describe(project.getEvidence());
-            final List<String> problems = SchemaMigration.check(change.getSchema(), renamed);
-            if(!renames.isEmpty() || !problems.isEmpty()) {
-                final StringBuilder intro = new StringBuilder();
-                if(!renames.isEmpty()) {
-                    intro.append("Renamed in the evidence too:");
-                    if(!problems.isEmpty()) {
-                        renames.forEach(line -> intro.append("\n• ").append(line));
-                        intro.append("\n\n");
-                    }
-                }
-                if(!problems.isEmpty()) {
-                    intro.append("This evidence would lose its type:");
-                }
-                final Object[] options = {"Apply", "Edit schema", "Cancel"};
-                final int answer = JOptionPane.showOptionDialog(this,
-                        textList(intro.toString(), problems.isEmpty() ? renames : problems),
-                        "Schema change", JOptionPane.YES_NO_CANCEL_OPTION,
-                        problems.isEmpty() ? JOptionPane.QUESTION_MESSAGE : JOptionPane.WARNING_MESSAGE,
-                        null, options, options[problems.isEmpty() ? 0 : 1]);
-                if(answer == 1) {
-                    continue;
-                } else if(answer != 0) {
-                    return;
-                }
-            }
-            try {
-                project.rewrite(change.getSchema(), SchemaMigration.apply(change.getSchema(), renamed));
-            } catch(final SQLException ex) {
-                showError("Storing the schema failed", ex); //edit again or cancel
-                continue;
-            }
-            final List<String> incomplete = SchemaMigration.incomplete(change.getSchema(), project.getEvidence());
-            if(!incomplete.isEmpty()) {
-                final Object[] options = {"Show in the list", "Close"};
-                if(JOptionPane.showOptionDialog(this,
-                        textList("This evidence misses attributes that are required now:", incomplete),
-                        "Missing attributes", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
-                        null, options, options[0]) == 0) {
-                    setEvidenceFilter(EvidenceFilter.incomplete(project::getSchema));
-                }
-            }
-            return;
-        }
+        SchemaEditing.edit(this, project);
     }//GEN-LAST:event_onSchema
 
     private void onMerge(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onMerge
         pGraph.mergeSelected();
     }//GEN-LAST:event_onMerge
+
+    private void onCombine(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onCombine
+        final Document document = getOnlySelectedDocument();
+        final List<Page> pages = getSelectedPages();
+        final List<String> ids = pages.stream().map(Page::getId).collect(Collectors.toList());
+        if(ids.isEmpty() || !confirmInkLoss(ids, "Combine pages", "Combine")) {
+            return;
+        }
+        if(document != null) {
+            store("Storing failed", () -> {
+                project.moveToDocument(document.getId(), ids);
+                selectEvidence(ids);
+            });
+        } else {
+            addDocument(pages, entered -> showNew(project.combine(entered)));
+        }
+    }//GEN-LAST:event_onCombine
+
+    private void onTakeOut(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onTakeOut
+        final List<Evidence> documents = getSelectedDocuments();
+        final List<Page> pages = getSelectedPages();
+        final List<String> ids = new ArrayList<>(), pageIds = new ArrayList<>();
+        pages.forEach(page -> ids.add(page.getId()));
+        if(!documents.isEmpty()) {
+            final int count = documents.stream().mapToInt(document -> document.getPages().size()).sum();
+            if(!Question.confirm(this, "Split document",
+                    "Split " + (documents.size()==1 ? quoted(documents.get(0)) : documents.size() + " documents")
+                    + " into " + count(count, "page", "pages") + "? The pages stay with everything deduced from them,\n"
+                    + "but what the document itself is gets lost: its type, attributes and note."
+                    + " This can't be undone.", "Split")) {
+                return;
+            }
+        } else if(!confirmInkLoss(ids, "Take out of document", "Take out")) {
+            return;
+        }
+        pageIds.addAll(ids);
+        for(final Evidence document : documents) {
+            ids.add(document.getId());
+            document.getPages().forEach(page -> pageIds.add(page.getId()));
+        }
+        store("Storing failed", () -> {
+            project.takeOut(ids);
+            selectEvidence(pageIds);
+        });
+    }//GEN-LAST:event_onTakeOut
 
     private void onSeparate(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onSeparate
         pGraph.separateSelected();
@@ -1265,14 +1489,7 @@ public class AhnungFrame extends JFrame {
     }//GEN-LAST:event_onFind
 
     private void onDecisions(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onDecisions
-        final Confirmed<List<Decision>> decisions = DecisionsPanel.showEditDialog(this, project);
-        if(decisions.isPresent()) {
-            try {
-                project.setDecisions(decisions.get());
-            } catch(final SQLException ex) {
-                showError("Storing the decisions failed", ex);
-            }
-        }
+        DecisionsPanel.showDialog(this, project);
     }//GEN-LAST:event_onDecisions
 
     private void onConflicts(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_onConflicts
@@ -1285,7 +1502,6 @@ public class AhnungFrame extends JFrame {
 
 
 
-
     /**
      * @param args optionally the database to open, its folder or a file in
      *        it; else the start dialog asks
@@ -1295,13 +1511,10 @@ public class AhnungFrame extends JFrame {
 
         SwingUtilities.invokeLater(() -> {
             final AhnungFrame frame = new AhnungFrame();
-            final boolean opened = args.length>0 && frame.open(args[0]) || DatabaseDialog.show(frame::open);
-            if(opened) {
-                frame.setVisible(true);
-            } else { //nothing to work on
-                frame.dispose();
-                System.exit(0);
+            if(args.length==0 || !frame.open(args[0])) {
+                frame.openFirst();
             }
+            frame.setVisible(true);
         });
     }
 
@@ -1322,6 +1535,7 @@ public class AhnungFrame extends JFrame {
     private javax.swing.JMenuBar mbMenuBar;
     private javax.swing.JMenuItem miAbout;
     private javax.swing.JMenuItem miAdd;
+    private javax.swing.JMenuItem miCombine;
     private javax.swing.JCheckBoxMenuItem miConflicts;
     private javax.swing.JMenuItem miDecisions;
     private javax.swing.JMenuItem miExit;
@@ -1330,17 +1544,21 @@ public class AhnungFrame extends JFrame {
     private javax.swing.JCheckBoxMenuItem miMatches;
     private javax.swing.JMenuItem miMatricula;
     private javax.swing.JMenuItem miMerge;
+    private javax.swing.JMenuItem miMode;
     private javax.swing.JMenuItem miNew;
     private javax.swing.JMenuItem miOpen;
     private javax.swing.JMenuItem miReport;
     private javax.swing.JMenuItem miSchema;
     private javax.swing.JMenuItem miSeparate;
+    private javax.swing.JMenuItem miTakeOut;
+    private javax.swing.JMenuItem miView;
     private javax.swing.JPanel pEvidenceList;
     private javax.swing.JPanel pEvidenceListBelow;
     private javax.swing.JPanel pEvidenceListControls;
     private ahnung.graph.GraphPanel pGraph;
     private javax.swing.JSplitPane pMain;
     private javax.swing.JPopupMenu.Separator sAdd;
+    private javax.swing.JPopupMenu.Separator sCombine;
     private javax.swing.JPopupMenu.Separator sDecisions;
     private javax.swing.JPopupMenu.Separator sExit;
     private javax.swing.JPopupMenu.Separator sFind;

@@ -809,7 +809,7 @@ public class AhnungFrameTest {
                 assertEquals(1, graph.getMatchCount());
 
                 assertEquals(Arrays.asList("New database…", "Open database…", "Look at database…", "Edit this database",
-                        "Export report…", "Look and feel", "Exit"), items(frame, "File"));
+                        "Export report…", "Look and feel", "Settings…", "Exit"), items(frame, "File"));
                 assertEquals(Arrays.asList("Find"), items(frame, "Edit"));
                 assertEquals(3, items(frame, "Review").size());
                 assertTrue(Collections.disjoint(buttons(frame.getContentPane()), changing));
@@ -847,7 +847,8 @@ public class AhnungFrameTest {
                 assertTrue(buttons(frame.getContentPane()).containsAll(changing));
                 assertTrue(details.getText().contains("\"note:"));
                 assertTrue(list.getDragEnabled());
-                assertEquals(9, items(frame, "File").size());
+                assertEquals(10, items(frame, "File").size());
+                assertTrue(item(frame, "File", "Settings…").isEnabled());
                 assertEquals(6, items(frame, "Edit").size());
                 assertTrue(item(frame, "File", "Add images…").isEnabled());
                 project.removeEvidence(Collections.singleton(project.getEvidence().get(0).getId()));

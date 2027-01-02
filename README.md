@@ -12,6 +12,7 @@ back to the document stating it, down to the ink on the paper.
 
 **[Download](https://github.com/goessl/Ahnung/releases/latest)** ·
 [Get started](#get-started) ·
+[Bebilderte Anleitung auf Deutsch](doc/USAGE.md) ·
 [All windows at a glance](doc/sitemap.png) ·
 [Roadmap](#roadmap)
 
@@ -27,12 +28,13 @@ back to the document stating it, down to the ink on the paper.
   what a document states. The graph is deduced from that, anew with every change.
 - **Contradictions come to light.** Nothing is overwritten: where documents
   disagree, you see every version, each with its evidence.
-- **Clear rules, no AI.** Ahnung merges by a few fixed rules and tells why, for
+- **Rule-based deduction.** Ahnung merges by a few fixed rules and tells why, for
   every box in the graph. You have the last word.
 - **For any subject.** Made for genealogy, but you define what there is and how
   it relates: just as well for historical research, forensics or investigations.
 - **Free, offline, yours.** One open source file that only needs Java, no
-  account. Your documents never leave your computer.
+  account required. Optional handwriting transcription sends only a previewed
+  image to OpenAI on request and incurs separate API charges.
 
 ## Features
 
@@ -48,6 +50,11 @@ back to the document stating it, down to the ink on the paper.
   or colour, even on stained paper.
 - **Correct it** like in an image editor, with lasso, wand, pen and eraser, and
   check it for specks and gaps.
+
+- **Transcribe handwriting** with OpenAI. Preview the visible area or a selection
+  made in the ink editor, review the result and append it to the evidence note
+  or use it for a text field. Configure this under *File › Settings…*.
+  [Anleitung auf Deutsch mit Screenshots](doc/OPENAI.md)
 
 ![Detecting the ink of a word](doc/ink.png)
 
@@ -96,7 +103,8 @@ same groom are one, unless their dates or brides differ.
 
 1. Install [Java](https://adoptium.net/temurin/releases/) 8 or later if you
    don't have it yet; the default settings will do.
-2. Download `Ahnung-all.jar` and `genealogy.schema` from the
+2. For the transcription feature, use the JAR built from this checkout (see
+   [Build](#build)). For the upstream version, download `Ahnung-all.jar` and `genealogy.schema` from the
    [latest release](https://github.com/goessl/Ahnung/releases/latest).
 3. Double click `Ahnung-all.jar`. If nothing opens, run
    `java -jar Ahnung-all.jar` in a terminal.
@@ -173,6 +181,17 @@ the data model of [Gramps](https://gramps-project.org).
 
 ## Build
 
+On Linux, clone [BetterSwing](https://github.com/goessl/BetterSwing) next to
+this checkout. With a JDK and Apache Ant installed, run `./build.sh` and
+`./start.sh`. The latter also builds the JAR if it is missing. Run
+`./build.sh test` in a graphical session to run the test suite. The OpenAI
+tests use simulated responses and need no key.
+
+The build places the standalone application, schemas, example database and
+[offline German guide](doc/Ahnung-Anleitung.html) in `dist/`.
+
+### NetBeans
+
 1. Clone [BetterSwing](https://github.com/goessl/BetterSwing) into the folder
    beside this one.
 2. Open this project in NetBeans and build it; BetterSwing is built with it.
@@ -192,6 +211,7 @@ to run them is at their top.
 | `ahnung.schema`    | Types, their text format and editor                  |
 | `ahnung.graph`     | Merging objects into the graph, showing it           |
 | `ahnung.ink`       | Image viewer, ink detection and editor               |
+| `ahnung.transcription` | Provider settings, preview and OpenAI transcription |
 | `ahnung.report`    | Exporting everything to a folder with a web page     |
 | `ahnung.db`        | Database, and the window to open or create one       |
 | `ahnung.matricula` | Downloading scans from Matricula Online              |

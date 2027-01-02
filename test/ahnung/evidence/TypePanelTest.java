@@ -211,7 +211,8 @@ public class TypePanelTest {
 
         final AtomicReference<Ink> next = new AtomicReference<>(ink(1));
         final AtomicReference<String> asked = new AtomicReference<>();
-        panel.setInkEditing((what, ink, confirmation, done) -> {
+        panel.setInkEditing((what, ink, confirmation, text, done) -> {
+            assertNull("no transcription into locked fields", text);
             asked.set(what + ", " + ink);
             done.accept(next.get());
         });
@@ -239,10 +240,23 @@ public class TypePanelTest {
     }
 
     @Test
+    public void transcriptionCanSupplyANewValueAndItsInk() throws Exception {
+        final TypePanel<Page> panel = new TypePanel<>(Schema.parse("type Letter { Text place }", ""), true);
+        panel.set(evidence("l.jpg", (byte)1).withType("Letter", values()));
+        panel.setInkEditing((what, ink, confirmation, text, done) -> {
+            text.accept("Graz");
+            done.accept(ink(3));
+        });
+        inkButton(panel, "place").doClick();
+        assertEquals("Graz", panel.get().getValues().get("place"));
+        assertEquals(ink(3), panel.get().getInk().get("place"));
+    }
+
+    @Test
     public void inkOfNewEvidenceNeedsItsValue() throws Exception {
         final Schema schema = Schema.parse("type Letter { Text page }\ntype Page { Text page }", "");
         final TypePanel<Page> panel = new TypePanel<>(schema, true);
-        panel.setInkEditing((what, ink, confirmation, done) -> {
+        panel.setInkEditing((what, ink, confirmation, text, done) -> {
             assertTrue("nothing stored is changed", confirmation.test(null, ink(1)));
             done.accept(ink(1));
         });

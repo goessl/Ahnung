@@ -3,6 +3,7 @@ package ahnung.ink;
 import ahnung.Help;
 import ahnung.ModalFrame;
 import ahnung.Question;
+import ahnung.transcription.Transcription;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Cursor;
@@ -105,6 +106,8 @@ public class InkEditor extends ModalFrame {
 
     private BiPredicate<? super Component, Ink> confirmation = (window, marked) -> true;
     private boolean confirmed = false;
+    private final JButton transcribe = new JButton("Transcribe selection…");
+    private Consumer<String> transcriptionTarget;
 
 
 
@@ -240,6 +243,10 @@ public class InkEditor extends ModalFrame {
         cancelButton.setToolTipText("Discard the changes");
         cancelButton.addActionListener(e -> cancel());
         final JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        transcribe.setVisible(false);
+        transcribe.setToolTipText("Select handwriting first, then preview and send it to OpenAI");
+        transcribe.addActionListener(e -> transcribeSelection());
+        buttons.add(transcribe);
         buttons.add(okButton);
         buttons.add(cancelButton);
         final JPanel south = new JPanel(new BorderLayout());
@@ -284,6 +291,26 @@ public class InkEditor extends ModalFrame {
         setSize(Math.min(screen.width, Math.max(ribbonWidth, (int)(screen.width * 90L / 100))),
                 (int)(screen.height * 90L / 100));
         setLocationRelativeTo(owner);
+    }
+
+    /** @param target receives the reviewed text for an editable field, null for a locked value */
+    public void setTranscriptionTarget(final Consumer<String> target) {
+        transcriptionTarget = target;
+        transcribe.setVisible(target != null);
+    }
+
+    private void transcribeSelection() {
+        if(transcriptionTarget==null || !isIdle() || selection.isEmpty()) {
+            return;
+        }
+        final Bitmap area = selection.getLimit();
+        final String result = Transcription.show(transcribe, image, area.bounds(), area, "Replace text and accept ink");
+        if(result != null) {
+            confirm();
+            if(confirmed) {
+                transcriptionTarget.accept(result.replaceAll("\\R+", " "));
+            }
+        }
     }
 
     /** Sets the ink's pixels within the image. */
@@ -527,6 +554,7 @@ public class InkEditor extends ModalFrame {
 
     /** Shows what can be done now. */
     private void selectionChanged() {
+        transcribe.setEnabled(!selection.isEmpty());
         fillButton.setEnabled(!selection.isEmpty());
         eraseButton.setEnabled(!selection.isEmpty());
         status.setText(selection.isEmpty() ? " Nothing selected: the tools work everywhere"

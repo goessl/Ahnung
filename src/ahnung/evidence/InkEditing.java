@@ -15,7 +15,9 @@ interface InkEditing {
      * @param ink its ink so far, null if none
      * @param confirmation asked before changed ink (null if none) is taken,
      *        with the window it's marked in: if not, marking goes on there
+     * @param text receives a reviewed single-line transcription, null for a locked value
      * @param done gets the ink marked (null if none), unless cancelled
      */
-    void edit(String what, Ink ink, BiPredicate<Component, Ink> confirmation, Consumer<Ink> done);
+    void edit(String what, Ink ink, BiPredicate<Component, Ink> confirmation,
+              Consumer<String> text, Consumer<Ink> done);
 }

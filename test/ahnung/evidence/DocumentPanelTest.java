@@ -121,6 +121,25 @@ public class DocumentPanelTest {
     }
 
     @Test
+    public void transcriptionAppendsToTheDocumentNoteAcrossPages() throws Exception {
+        final Document book = book();
+        onEventThread(() -> {
+            final DocumentPanel panel = new DocumentPanel(Schema.parse(TYPES, ""));
+            panel.set(book);
+            panel.getInfo().appendTranscription("Cover");
+            panel.turnTo("title");
+            panel.getInfo().appendTranscription("Taufbuch\n1820");
+            assertTrue(panel.isDirty());
+            assertEquals(book.withNote("Cover\n\nTaufbuch\n1820"), panel.get());
+            panel.setEditable(false);
+            panel.turnTo("1");
+            assertFalse(button(panel, "Transcribe handwriting…").isVisible());
+            panel.setEditable(true);
+            assertTrue(button(panel, "Transcribe handwriting…").isVisible());
+        });
+    }
+
+    @Test
     public void thePageOfAValuesInkIsShown() throws Exception {
         final Document book = book();
         onEventThread(() -> {
@@ -170,7 +189,7 @@ public class DocumentPanelTest {
             final List<InkButton> buttons = all(info, InkButton.class); //title, archive
             final List<Integer> widths = new ArrayList<>();
             final List<Ink> before = new ArrayList<>();
-            final InkEditing editing = (what, ink, confirmation, done) -> {
+            final InkEditing editing = (what, ink, confirmation, text, done) -> {
                 assertTrue(what, what.endsWith(" of this document"));
                 widths.add(shownWidth(panel));
                 before.add(ink);

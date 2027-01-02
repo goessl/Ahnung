@@ -21,6 +21,7 @@ import ahnung.graph.Member;
 import ahnung.matricula.MatriculaBook;
 import ahnung.matricula.MatriculaImport;
 import ahnung.report.ReportDialog;
+import ahnung.transcription.ApiSettings;
 import betterswing.editor.EditorComponent;
 import java.awt.Color;
 import java.awt.Component;
@@ -105,6 +106,10 @@ public class AhnungFrame extends JFrame {
         setIconImages(AppIcon.images());
         initSearch();
         initLook();
+        final JMenuItem settings = new JMenuItem("Settings…");
+        setKeys(settings, 'S', null);
+        settings.addActionListener(e -> ApiSettings.show(this));
+        mFile.insert(settings, mFile.getPopupMenu().getComponentIndex(sExit));
 
         cbEvidenceFilter.setRenderer(new TextRenderer<EvidenceFilter>(filter -> filter==null ? ""
                 : filter + " (" + project.getEvidence().stream().filter(filter::test).count() + ")"));

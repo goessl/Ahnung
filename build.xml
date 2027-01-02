@@ -88,6 +88,7 @@
         </copy>
         <copy todir="${dist.dir}">
             <fileset dir="." includes="LICENSE,THIRD-PARTY-LICENSES.txt"/>
+            <fileset dir="doc" includes="Ahnung-Anleitung.html"/>
         </copy>
     </target>
 

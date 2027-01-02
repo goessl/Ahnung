@@ -4,6 +4,7 @@ import ahnung.AppIcon;
 import ahnung.Help;
 import ahnung.HintChooser;
 import ahnung.NewFolderChooser;
+import ahnung.transcription.ApiSettings;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Cursor;
@@ -127,6 +128,9 @@ public final class DatabaseDialog extends JDialog {
         pButtons.add(btOpen);
         pButtons.add(btView);
         pButtons.add(btCreate);
+        final JButton btSettings = button("Settings…", "Set up optional handwriting recognition");
+        btSettings.addActionListener(e -> ApiSettings.show(this));
+        pButtons.add(btSettings);
 
         final JPanel pMain = new JPanel(new BorderLayout(0, 12));
         pMain.setBorder(BorderFactory.createEmptyBorder(14, 16, 16, 16));

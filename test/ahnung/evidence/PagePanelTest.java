@@ -195,7 +195,7 @@ public class PagePanelTest {
             panel.set(page);
             assertFalse(panel.isDirty());
             final TypePanel<?> pInfo = (TypePanel<?>)field(panel, "pInfo");
-            pInfo.setInkEditing((what, ink, confirmation, done) -> done.accept(ink(5)));
+            pInfo.setInkEditing((what, ink, confirmation, text, done) -> done.accept(ink(5)));
             ((InkButton)((Map<?, ?>)field(pInfo, "inkButtons")).get("volume")).doClick();
             assertTrue(panel.isDirty());
         });
@@ -208,7 +208,7 @@ public class PagePanelTest {
             final PagePanel panel = new PagePanel(Schema.parse("type Page { Text number }", ""));
             panel.set(page);
             final TypePanel<?> pInfo = (TypePanel<?>)field(panel, "pInfo");
-            pInfo.setInkEditing((what, ink, confirmation, done) -> done.accept(ink(5)));
+            pInfo.setInkEditing((what, ink, confirmation, text, done) -> done.accept(ink(5)));
             ((InkButton)((Map<?, ?>)field(pInfo, "inkButtons")).get("number")).doClick();
             assertTrue(panel.isDirty());
             assertEquals(page.withInk(Collections.singletonMap("number", ink(5))), panel.get());
@@ -305,6 +305,28 @@ public class PagePanelTest {
     }
 
     @Test
+    public void transcriptionCanReplaceAnObjectValueWithoutLosingTheNote() throws Exception {
+        final Page page = page().withNote("Source");
+        onEventThread(() -> {
+            final PagePanel panel = new PagePanel(Schema.parse("type Page { Text number }", "type Person { Text name }"));
+            panel.set(page);
+            panel.getInfo().appendTranscription("Anna Huber");
+            assertEquals(page.withNote("Source\n\nAnna Huber"), panel.get());
+            panel.setDetailsInkEditing((what, ink, confirmation, text, done) -> {
+                text.accept("Anna");
+                done.accept(ink(7));
+            });
+            final SnippetPanel snippet = (SnippetPanel)field(panel, "pSnippet");
+            ((InkButton)((Map<?, ?>)field(snippet, "inkButtons")).get("name")).doClick();
+            final Instance person = panel.get().getSnippet().getInstance(1);
+            assertEquals("Anna", person.getValues().get("name"));
+            assertEquals(ink(7), person.getInk().get("name"));
+            assertEquals("Source\n\nAnna Huber", panel.get().getNote());
+            assertTrue(panel.isDirty());
+        });
+    }
+
+    @Test
     public void onlyInkOnAnImageCanBeMarked() throws Exception {
         final Map<String, String> values = new LinkedHashMap<>();
         values.put("number", "12");
@@ -314,6 +336,7 @@ public class PagePanelTest {
             panel.set(page);
             final Object button = ((Map<?, ?>)field(field(panel, "pInfo"), "inkButtons")).get("number");
             assertFalse(((InkButton)button).isEnabled());
+            assertFalse(all(panel, JButton.class).stream().anyMatch(b -> "Transcribe handwriting…".equals(b.getText())));
             assertTrue(((List<?>)field(field(panel, "inkLayer"), "ink")).isEmpty());
         });
     }

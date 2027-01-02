@@ -941,7 +941,10 @@ public class SnippetPanel extends JPanel implements EditorComponent<Snippet> {
         }
         selectInk(draft, attribute);
         inkEditing.edit(attribute + " of #" + draft.id + " " + draft.typeName, draft.ink.get(attribute),
-                (window, ink) -> true, ink -> {
+                (window, ink) -> true, text -> {
+            ((NullableTextField)fields.get(attribute)).set(text);
+            commitLive();
+        }, ink -> {
             if(ink != null) {
                 draft.ink.put(attribute, ink);
             } else {

@@ -481,6 +481,12 @@ public class TypePanel<E extends Evidence> extends JPanel implements EditorCompo
         return cast(entered instanceof Page ? ((Page)entered).withImage(image) : entered);
     }
 
+    void appendTranscription(final String text) {
+        final String previous = taNote.get();
+        taNote.set(previous == null ? text : previous + "\n\n" + text);
+        taNote.requestFocusInWindow();
+    }
+
     /** @return the evidence as shown, not checked */
     E getShown() {
         return locked ? cast(initial.withPageInk(getPageInk()).withNote(taNote.get())) : entered();
@@ -546,7 +552,8 @@ public class TypePanel<E extends Evidence> extends JPanel implements EditorCompo
         }
         final Map<String, PageInk> all = row.own ? ownInk : typeInk();
         inkEditing.edit(row.name + " of this " + (isDocument() ? "document" : "evidence"),
-                getInk().get(row.name), (window, ink) -> confirmInk(window, row.name, all.get(row.name), ink), ink -> {
+                getInk().get(row.name), (window, ink) -> confirmInk(window, row.name, all.get(row.name), ink),
+                isEntering() ? row.field::set : null, ink -> {
             if(ink != null) {
                 all.put(row.name, new PageInk(shownPage, ink));
             } else {
